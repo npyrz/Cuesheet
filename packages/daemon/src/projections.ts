@@ -216,10 +216,20 @@ async function updateTarget(
   unchanged: string[],
 ): Promise<void> {
   const existing = await readText(target);
-  // Do not create four empty context files on a fresh install. Once a block
-  // exists, keep it current even when its last fact is removed. A project
-  // that turned the repo map on has asked for the file, so a map creates one.
-  if (existing === null && facts.length === 0 && repoMap === null) return;
+  // Nothing to say is a reason to write nothing — neither four empty context
+  // files on a fresh install nor an empty block appended to an operator's own
+  // `CLAUDE.md`, which dirtied tracked files on first boot (Step 64). Once a
+  // block exists, keep it current even when its last fact is removed: that
+  // block *is* saying something, and leaving it would keep a deleted fact in
+  // every run. A project that turned the repo map on has asked for the file,
+  // so a map creates one.
+  if (
+    facts.length === 0 &&
+    repoMap === null &&
+    (existing === null || !existing.includes(PROJECTION_BEGIN))
+  ) {
+    return;
+  }
 
   const next = mergeProjection(
     existing ?? "",

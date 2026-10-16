@@ -16,7 +16,7 @@ Cuesheet puts Claude Code, Codex, Ollama, and future coding agents behind one lo
 
 > **Development is on the beta track. The latest named milestone is still [`v0.1.0-alpha`](https://github.com/npyrz/Cuesheet/releases/tag/v0.1.0-alpha).**
 
-The current source is building toward `v0.5.0-beta`; it is not a beta release yet. The [2026-10-06 readiness audit](PLAN-STEP.MD#release-readiness-audit--2026-10-06) records a relative-workspace defect, incomplete published-release profile coverage and dependency triage before a named beta candidate. The published installers are unsigned alpha and development builds, while the source tree includes the newer multi-project, limits, routing, ledger, and Commons work described below.
+The current source is building toward `v0.5.0-beta`; it is not a beta release yet. The [2026-10-06 readiness audit](PLAN-STEP.MD#release-readiness-audit--2026-10-06) records incomplete published-release profile coverage and dependency triage before a named beta candidate; its relative-workspace defect is fixed in source ([Step 64](PLAN-STEP.MD#step-64--workspace-semantics-and-clean-first-boot)). The published installers are unsigned alpha and development builds, while the source tree includes the newer multi-project, limits, routing, ledger, and Commons work described below.
 
 | Area | Current source |
 |---|---|
@@ -137,14 +137,14 @@ The script fetches the exact published release tag, fast-forwards a clean checko
 
 ## Configuration
 
-A **Station** combines one harness, model, role, workspace, and leash. Until [Step 64](PLAN-STEP.MD#step-64--workspace-semantics-and-clean-first-boot) is fixed, set `workspace` to an absolute project path (or a `~` path): relative values currently resolve against the daemon’s working directory. Replace `~/code/your-project` below with your actual workspace. A project can use several Stations in an ordered cuesheet:
+A **Station** combines one harness, model, role, workspace, and leash. A relative `workspace` is resolved against the **project root** — the folder you opened — whether this file is committed at `<root>/cuesheet.toml` or kept privately at `~/.cuesheet/projects/<id>/cuesheet.toml`, and never against the directory the daemon was started from. So `"."` is the project itself. Absolute and `~` paths are used as written, which is how a Station works in a checkout outside the project. A project can use several Stations in an ordered cuesheet:
 
 ```toml
 [[station]]
 id        = "engineer"
 harness   = "claude-code"
 role      = "engineer"
-workspace = "~/code/your-project"
+workspace = "."
 paths     = ["src/**", "tests/**"]
 deny      = ["**/*.env", ".git/**"]
 
@@ -152,7 +152,7 @@ deny      = ["**/*.env", ".git/**"]
 id        = "reviewer"
 harness   = "codex"
 role      = "reviewer"
-workspace = "~/code/your-project"
+workspace = "."
 paths     = ["src/**", "tests/**"]
 deny      = ["**/*.env", ".git/**"]
 

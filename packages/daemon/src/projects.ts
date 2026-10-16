@@ -175,6 +175,8 @@ export function createProjectRuntimes(
     // handle open on every retry, which on Windows also pins the directory.
     let loaded = await loadConfigFrom(
       projectConfigSearchPaths(project.root, project.id, env),
+      project.root,
+      env,
     );
 
     const bus = createEventBus({
@@ -203,6 +205,8 @@ export function createProjectRuntimes(
     const reload = async (): Promise<LoadedConfig> => {
       loaded = await loadConfigFrom(
         projectConfigSearchPaths(project.root, project.id, env),
+        project.root,
+        env,
       );
       return loaded;
     };

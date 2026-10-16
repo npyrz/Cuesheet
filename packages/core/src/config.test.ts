@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, realpath, writeFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -13,7 +13,9 @@ import {
   isGateRef,
   isHookRef,
   loadConfig,
+  loadConfigFrom,
   parseConfig,
+  resolveStationWorkspaces,
 } from "./config.js";
 import type { HostEnv } from "./paths.js";
 
@@ -310,6 +312,119 @@ describe("resolution order", () => {
       homedir: home,
     });
     expect(loaded.config.desk.name).toBe("user");
+  });
+});
+
+describe("Station workspace resolution (Step 64)", () => {
+  const stations = `
+[[station]]
+id = "here"
+harness = "mock"
+role = "engineer"
+workspace = "."
+
+[[station]]
+id = "nested"
+harness = "mock"
+role = "engineer"
+workspace = "packages/api"
+
+[[station]]
+id = "tilde"
+harness = "mock"
+role = "engineer"
+workspace = "~/code/other"
+
+[[station]]
+id = "absolute"
+harness = "mock"
+role = "engineer"
+workspace = "/srv/elsewhere/./x"
+
+[[station]]
+id = "unbound"
+harness = "mock"
+role = "engineer"
+`;
+
+  function workspaces(loaded: ReturnType<typeof parseConfig>) {
+    return Object.fromEntries(
+      loaded.config.station.map((s) => [s.id, s.workspace]),
+    );
+  }
+
+  it("resolves relative paths against the base and leaves others verbatim", () => {
+    const posix: HostEnv = { platform: "linux", homedir: "/home/noah" };
+    const loaded = resolveStationWorkspaces(
+      parseConfig(stations),
+      "/work/web",
+      posix,
+    );
+    expect(workspaces(loaded)).toEqual({
+      here: "/work/web",
+      nested: "/work/web/packages/api",
+      // Verbatim, not expanded or normalized: every consumer already expands
+      // `~`, and the published profiles record the `/stations` answer as
+      // written.
+      tilde: "~/code/other",
+      absolute: "/srv/elsewhere/./x",
+      unbound: undefined,
+    });
+  });
+
+  it("uses Windows semantics when the host is Windows", () => {
+    const win: HostEnv = { platform: "win32", homedir: "C:\\Users\\noah" };
+    const loaded = resolveStationWorkspaces(
+      parseConfig(
+        stations +
+          `\n[[station]]\nid = "drive"\nharness = "mock"\nrole = "engineer"\nworkspace = "D:\\\\repo"\n` +
+          `\n[[station]]\nid = "backslash-tilde"\nharness = "mock"\nrole = "engineer"\nworkspace = "~\\\\code"\n`,
+      ),
+      "C:\\work\\web",
+      win,
+    );
+    expect(workspaces(loaded)).toMatchObject({
+      here: "C:\\work\\web",
+      nested: "C:\\work\\web\\packages\\api",
+      tilde: "~/code/other",
+      // Rooted on the current drive is absolute to `path.win32`, so it is
+      // the operator's own choice, not something to re-root at the project.
+      absolute: "/srv/elsewhere/./x",
+      drive: "D:\\repo",
+      "backslash-tilde": "~\\code",
+    });
+  });
+
+  it("does not rewrite the parsed config or the file it came from", async () => {
+    const parsed = parseConfig(stations);
+    resolveStationWorkspaces(parsed, "/work/web", {
+      platform: "linux",
+      homedir: "/home/noah",
+    });
+    expect(parsed.config.station[0]?.workspace).toBe(".");
+  });
+
+  it("resolves a registry-stored config against the project root, not its own directory", async () => {
+    const home = await realpath(
+      await mkdtemp(path.join(tmpdir(), "cuesheet-home-")),
+    );
+    const root = path.join(home, "repo");
+    const stored = path.join(home, ".cuesheet", "projects", "repo-abc123");
+    await mkdir(root, { recursive: true });
+    await mkdir(stored, { recursive: true });
+    await writeFile(
+      path.join(stored, "cuesheet.toml"),
+      `[[station]]\nid = "a"\nharness = "mock"\nrole = "engineer"\nworkspace = "."\n`,
+    );
+
+    const loaded = await loadConfigFrom(
+      [path.join(root, "cuesheet.toml"), path.join(stored, "cuesheet.toml")],
+      root,
+      { platform: process.platform, homedir: home },
+    );
+
+    expect(loaded.sourcePath).toBe(path.join(stored, "cuesheet.toml"));
+    expect(loaded.config.station[0]?.workspace).toBe(root);
   });
 });
 

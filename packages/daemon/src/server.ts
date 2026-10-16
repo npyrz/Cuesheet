@@ -373,6 +373,8 @@ export async function startDaemon(
     try {
       const loaded = await loadConfigFrom(
         projectConfigSearchPaths(project.root, project.id, env),
+        project.root,
+        env,
       );
       const settings = loaded.config.repo_map;
       if (settings.mode === "off") {
@@ -1504,7 +1506,11 @@ function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
           .code(400)
           .send({ error: "`workspace` must be a non-empty string." });
       }
-      const problem = await workspaceProblem(workspace, env);
+      const problem = await workspaceProblem(
+        workspace,
+        runtime.project.root,
+        env,
+      );
       if (problem) return reply.code(400).send({ error: problem });
     }
 
@@ -1701,8 +1707,12 @@ function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
           "whose Stations cannot write record none.",
       });
     }
+    // Resolved against the project root, not the daemon's directory. Runs
+    // started since Step 64 record an absolute path, but an older record can
+    // carry a committed `"."` verbatim, and reversing a patch in the daemon's
+    // checkout is the one wrong directory worse than none.
     const workspace = stored.run.workspace
-      ? expandHome(stored.run.workspace, env)
+      ? resolveUserPath(stored.run.workspace, runtime.project.root, env)
       : "";
     if (patch === "" || workspace === "") {
       return { outcome: "rewound", paths: [], dryRun };
@@ -2108,9 +2118,13 @@ function stringArrayEdit(
  */
 async function workspaceProblem(
   workspace: string,
+  root: string,
   env: HostEnv,
 ): Promise<string | null> {
-  const resolved = resolveUserPath(expandHome(workspace, env), process.cwd());
+  // Against the project root, because that is what the loader will resolve
+  // the saved text against (`resolveStationWorkspaces`). Checking against the
+  // daemon's directory accepted a `.` that would then run somewhere else.
+  const resolved = resolveUserPath(workspace, root, env);
   try {
     const info = await stat(resolved);
     if (!info.isDirectory()) {

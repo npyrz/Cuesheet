@@ -154,6 +154,44 @@ describe("Commons projections", () => {
     expect(second.match(/cuesheet:begin/g)).toHaveLength(1);
   });
 
+  // Step 64: first boot used to append an empty block to an operator's own
+  // tracked `CLAUDE.md`, a diff in their repository that said nothing.
+  it("leaves a handwritten file byte-identical when there is nothing to project", async () => {
+    const claude = path.join(one.root, "CLAUDE.md");
+    const agents = path.join(one.root, "AGENTS.md");
+    const handwritten = "# Project notes\r\n\r\nNo trailing newline";
+    await writeFile(claude, handwritten, "utf8");
+
+    const report = await projector().regenerate();
+
+    expect(await readFile(claude, "utf8")).toBe(handwritten);
+    await expect(access(agents)).rejects.toThrow();
+    expect(report.written).toEqual([]);
+  });
+
+  it("still clears an existing block once its last fact is removed", async () => {
+    const target = path.join(one.root, "CLAUDE.md");
+    const handwritten = "# Project notes\n";
+    await writeFile(target, handwritten, "utf8");
+    await store.write({
+      id: "short-lived",
+      title: "Short-lived",
+      body: "Gone soon.",
+      projects: [one.id],
+    });
+    await projector().regenerate();
+    expect(await readFile(target, "utf8")).toContain("Gone soon.");
+
+    await store.remove("short-lived");
+    await projector().regenerate();
+
+    const after = await readFile(target, "utf8");
+    expect(after).not.toContain("Gone soon.");
+    expect(after).toBe(
+      `${handwritten}\n${PROJECTION_BEGIN}\n${PROJECTION_END}\n`,
+    );
+  });
+
   it("is byte-stable and skips writes when nothing changed", async () => {
     await store.write({
       id: "stable",
@@ -308,10 +346,9 @@ describe("the repo map in the projection", () => {
         'id = "maker"',
         'harness = "mock"',
         'role = "engineer"',
-        // Absolute, never ".". A relative workspace resolves against the
-        // daemon's process directory, not the project root — the first draft
-        // of this test said "." and the mock engineer wrote into the Cuesheet
-        // checkout running the suite.
+        // Absolute for history's sake: the first draft said "." and, before
+        // Step 64, the mock engineer wrote into the Cuesheet checkout running
+        // the suite. `workspace-root.test.ts` now proves "." means the root.
         `workspace = ${JSON.stringify(root)}`,
         'paths = ["**"]',
         'deny = ["CLAUDE.md", "AGENTS.md"]',

@@ -45,9 +45,9 @@ export async function auditContext(options: {
       row.reason = "Station has no workspace.";
     if (declared !== undefined && station.workspace !== undefined) {
       for (const file of declared) {
-        // Match the executor's current workspace resolution, including its
-        // relative-path semantics; pretending these resolve at the project
-        // root would audit a different file from the one the agent reads.
+        // The loader has already made `workspace` absolute against the
+        // project root (Step 64), so this is the directory the executor runs
+        // in; resolving it again is a no-op kept for a hand-built config.
         const scopeRoot =
           file.scope === "user"
             ? options.env.homedir

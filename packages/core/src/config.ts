@@ -17,10 +17,12 @@ import { z } from "zod";
 import {
   CONFIG_FILENAME,
   configDir,
+  expandHome,
   hostEnv,
   pathFor,
   type HostEnv,
   projectConfigFile,
+  resolveUserPath,
 } from "./paths.js";
 import { ROLES } from "./types.js";
 
@@ -656,7 +658,10 @@ export async function loadConfig(
   cwd: string = process.cwd(),
   env: HostEnv = hostEnv(),
 ): Promise<LoadedConfig> {
-  return loadConfigFrom(configSearchPaths(cwd, env));
+  // `cwd` is the base as well as the first candidate's directory: this is the
+  // pre-project loader, and resolving against the directory it searched from
+  // is exactly what the alpha did implicitly through `process.cwd()`.
+  return loadConfigFrom(configSearchPaths(cwd, env), cwd, env);
 }
 
 /**
@@ -667,9 +672,16 @@ export async function loadConfig(
  * and has no single `cwd` that could mean the right thing. `loadConfig` is now
  * this function plus one fixed candidate list, so both paths through it stay
  * the same code rather than two implementations that agree until they do not.
+ *
+ * `base` is required, not defaulted, because a default is how the 2026-10-06
+ * audit's defect happened: nothing resolved a relative `workspace`, so every
+ * consumer resolved it against the daemon's own directory. See
+ * {@link resolveStationWorkspaces}.
  */
 export async function loadConfigFrom(
   candidates: readonly string[],
+  base: string,
+  env: HostEnv = hostEnv(),
 ): Promise<LoadedConfig> {
   for (const candidate of candidates) {
     let text: string;
@@ -683,7 +695,7 @@ export async function loadConfigFrom(
         cause,
       );
     }
-    return parseConfig(text, candidate);
+    return resolveStationWorkspaces(parseConfig(text, candidate), base, env);
   }
 
   return {
@@ -696,6 +708,63 @@ export async function loadConfigFrom(
     sourcePath: null,
     deferred: {},
   };
+}
+
+/**
+ * Make every Station's `workspace` absolute: `~` expanded, then resolved
+ * against `base`.
+ *
+ * **For a project, `base` is the registered project root, wherever the config
+ * lives.** The nearer candidate — the config's own directory — is the same
+ * thing for `<root>/cuesheet.toml` and wrong for the private fallback:
+ * `~/.cuesheet/projects/<id>/` holds runs and a config, not code, so
+ * `workspace = "."` there would point an agent at Cuesheet's own state. One
+ * rule for both locations also means moving a config between them never
+ * changes which directory a Station works in.
+ *
+ * Done once, at load, rather than at each consumer, because there are many —
+ * execution, snapshots, Gates, hooks, rewind, the leash and both context
+ * reports — and each one that resolved for itself did so against
+ * `process.cwd()`. Absolute and `~` paths are left byte-for-byte as written,
+ * not normalized: they already name one directory, every consumer expands
+ * `~` itself, and each published profile's `manifest.json` records the
+ * `/stations` answer verbatim, so normalizing separators would be a wire
+ * change for no change in meaning. Only the in-memory value
+ * changes: `cuesheet.toml` is appended to, never re-serialized from this, so
+ * a committed `"."` stays `"."`.
+ */
+export function resolveStationWorkspaces(
+  loaded: LoadedConfig,
+  base: string,
+  env: HostEnv = hostEnv(),
+): LoadedConfig {
+  if (
+    !loaded.config.station.some(
+      (station) =>
+        station.workspace && isRelativeWorkspace(station.workspace, env),
+    )
+  ) {
+    return loaded;
+  }
+  return {
+    ...loaded,
+    config: {
+      ...loaded.config,
+      station: loaded.config.station.map((station) =>
+        station.workspace && isRelativeWorkspace(station.workspace, env)
+          ? {
+              ...station,
+              workspace: resolveUserPath(station.workspace, base, env),
+            }
+          : station,
+      ),
+    },
+  };
+}
+
+/** Whether a workspace needs a base: not absolute, even after `~`. */
+function isRelativeWorkspace(workspace: string, env: HostEnv): boolean {
+  return !pathFor(env).isAbsolute(expandHome(workspace, env));
 }
 
 function isNotFound(cause: unknown): boolean {

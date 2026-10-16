@@ -301,7 +301,10 @@ varies by harness.
 | `worker` | Classification, summaries, commit messages, deduplication | The daemon refuses writes. |
 | `caller` | Future plan proposal and phone interaction | Workflow not built; Codex would run read-only, while Claude Code declares no sandbox. |
 
-A leash resolves a target against the Station workspace, rejects escapes to a
+A relative `workspace` is resolved against the registered project root,
+whichever of the two config locations the file is in, and never against the
+daemon's working directory; absolute and `~` paths are used as written. A
+leash resolves a target against the Station workspace, rejects escapes to a
 parent or another Windows drive, resolves symlinks where possible, applies deny
 globs first, and then requires an allow glob. A non-glob directory rule such as
 `src/config` includes that directory and its descendants. Windows matching is
@@ -520,7 +523,10 @@ Cuesheet replaces only the content between
 `<!-- cuesheet:begin -->` and `<!-- cuesheet:end -->`; text outside those
 markers remains untouched. Facts are ordered deterministically, and an
 unchanged projection is not rewritten. This byte stability protects both clean
-Git diffs and prompt caching.
+Git diffs and prompt caching. With no facts and no repo map to project, a
+context file without a Cuesheet block is left byte-identical rather than given
+an empty one; a file that already has a block keeps it, emptied, once its last
+fact is removed.
 
 ### The repo map
 
