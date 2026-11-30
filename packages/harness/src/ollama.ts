@@ -243,6 +243,9 @@ export function createOllamaHarness(options: OllamaOptions = {}): Harness {
           body: JSON.stringify({
             model,
             stream: true,
+            ...(ctx.gpuLayers !== undefined && {
+              options: { num_gpu: ctx.gpuLayers },
+            }),
             messages: [{ role: "user", content: ctx.brief }],
           }),
           signal: ctx.signal,
@@ -356,7 +359,19 @@ export async function probeOllama(
      * runtime that has no sign-in. `signin` exists on the CLI for pushing
      * models to ollama.com, which is not a thing a run needs.
      */
-    const models = await listModels(deps.host, deps.fetch).catch(() => null);
+    const tags = await fetchTags(deps.host, deps.fetch).catch(() => null);
+    const models = tags === null ? null : parseTags(tags);
+    const entries = asRecord(tags)?.["models"];
+    const modelBytes: Record<string, number> = {};
+    if (Array.isArray(entries))
+      for (const entry of entries) {
+        const item = asRecord(entry);
+        if (
+          typeof item?.["name"] === "string" &&
+          typeof item["size"] === "number"
+        )
+          modelBytes[item["name"]] = item["size"];
+      }
     return {
       installed: true,
       authed: true,
@@ -365,6 +380,7 @@ export async function probeOllama(
       // `[]` is a real answer — a running server with nothing pulled — and is
       // reported as such. Only a *failed* `/api/tags` leaves it absent.
       ...(models !== null && { models }),
+      ...(Object.keys(modelBytes).length && { modelBytes }),
       ...(models === null && {
         error: `\`${deps.host}/api/tags\` did not answer, so no model list.`,
       }),
@@ -436,6 +452,13 @@ export async function listModels(
   host: string,
   doFetch: typeof fetch = globalThis.fetch,
 ): Promise<string[]> {
+  return parseTags(await fetchTags(host, doFetch));
+}
+
+async function fetchTags(
+  host: string,
+  doFetch: typeof fetch,
+): Promise<unknown> {
   const response = await doFetch(`${host}/api/tags`, {
     signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
   });
@@ -444,7 +467,7 @@ export async function listModels(
       `\`${host}/api/tags\` returned ${String(response.status)}.`,
     );
   }
-  return parseTags(await response.json());
+  return response.json();
 }
 
 /**

@@ -236,6 +236,7 @@ export function createProjectRuntimes(
           config,
           env,
           projectId: project.id,
+          projectRoot: project.root,
           // `startDaemon` replaces this with the real scoped Commons reader.
           // Keeping a harmless default here preserves this module's boundary:
           // project lifetimes do not own the global Commons store.

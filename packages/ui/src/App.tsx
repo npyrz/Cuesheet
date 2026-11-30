@@ -6,6 +6,7 @@
  * here starts deciding things, it belongs in one of those two files.
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { ChatDesk } from "./components/ChatDesk.js";
 import { ContextAuditPanel } from "./components/ContextAuditPanel.js";
 import { UpdatesPanel } from "./components/UpdatesPanel.js";
 import { DiagnosticsPanel } from "./components/DiagnosticsPanel.js";
@@ -49,7 +50,9 @@ export function App(): React.JSX.Element {
    * the daemon has no notion of what a client is looking at, which is the same
    * decision Phase 8 made about the current project.
    */
-  const [view, setView] = useState<"project" | "runs" | "inbox">("project");
+  const [view, setView] = useState<"chat" | "project" | "runs" | "inbox">(
+    "chat",
+  );
   const [palette, setPalette] = useState(false);
   const [adding, setAdding] = useState(false);
   const [ledger, setLedger] = useState(false);
@@ -232,103 +235,108 @@ export function App(): React.JSX.Element {
       <a className="skip" href="#work">
         Skip to the work
       </a>
-      <header className="topbar">
-        <span className="brand">CUESHEET</span>
-        {/*
+      {view !== "chat" && (
+        <header className="topbar">
+          <button type="button" onClick={() => setView("chat")}>
+            ← Chats
+          </button>
+          <span className="brand">CUESHEET</span>
+          {/*
           Always rendered, and rendered *before* anything that depends on the
           resync having landed. A shell that blanked during a switch would be a
           shell you could not switch out of again — which is the same mistake
           as a launch surface you cannot get back to.
         */}
-        <ProjectSwitcher
-          rows={rows}
-          activeName={desk.project.project.name}
-          activeRoot={desk.project.project.root}
-          onSwitch={(id) => void desk.switchTo(id)}
-          onClose={desk.closeProject}
-          chooseDirectory={chooseDirectory}
-          onOpen={(root) => void desk.openFolder(root)}
-        />
-        {/*
+          <ProjectSwitcher
+            rows={rows}
+            activeName={desk.project.project.name}
+            activeRoot={desk.project.project.root}
+            onSwitch={(id) => void desk.switchTo(id)}
+            onClose={desk.closeProject}
+            chooseDirectory={chooseDirectory}
+            onOpen={(root) => void desk.openFolder(root)}
+          />
+          {/*
           Two screens, one switch. `aria-pressed` rather than a link or a tab
           list: there is no routing in this app — the daemon has no notion of
           what a client is looking at — so these are buttons that say which one
           is down.
         */}
-        <nav className="views" aria-label="Views">
+          <nav className="views" aria-label="Views">
+            <button
+              type="button"
+              className="view-tab"
+              aria-pressed={view === "project"}
+              onClick={() => setView("project")}
+            >
+              project
+            </button>
+            <button
+              type="button"
+              className="view-tab"
+              aria-pressed={view === "runs"}
+              onClick={() => setView("runs")}
+            >
+              runs
+            </button>
+            <button
+              type="button"
+              className="view-tab"
+              aria-pressed={view === "inbox"}
+              onClick={() => setView("inbox")}
+            >
+              inbox
+            </button>
+          </nav>
+          <span className="conn" data-status={state.connection}>
+            <span className="dot" aria-hidden="true" />
+            {state.connection === "open"
+              ? "daemon connected"
+              : state.connection === "closed"
+                ? "daemon unreachable — retrying"
+                : "connecting…"}
+          </span>
+          <span className="spacer" />
           <button
             type="button"
-            className="view-tab"
-            aria-pressed={view === "project"}
-            onClick={() => setView("project")}
+            className="ghost"
+            onClick={() => setPocketOpen(true)}
           >
-            project
+            Pocket
           </button>
           <button
             type="button"
-            className="view-tab"
-            aria-pressed={view === "runs"}
-            onClick={() => setView("runs")}
+            className="ghost"
+            onClick={() => setUpdatesOpen(true)}
           >
-            runs
+            updates
           </button>
           <button
             type="button"
-            className="view-tab"
-            aria-pressed={view === "inbox"}
-            onClick={() => setView("inbox")}
+            className="ghost"
+            onClick={() => setDiagnostics(true)}
           >
-            inbox
+            diagnostics
           </button>
-        </nav>
-        <span className="conn" data-status={state.connection}>
-          <span className="dot" aria-hidden="true" />
-          {state.connection === "open"
-            ? "daemon connected"
-            : state.connection === "closed"
-              ? "daemon unreachable — retrying"
-              : "connecting…"}
-        </span>
-        <span className="spacer" />
-        <button
-          type="button"
-          className="ghost"
-          onClick={() => setPocketOpen(true)}
-        >
-          Pocket
-        </button>
-        <button
-          type="button"
-          className="ghost"
-          onClick={() => setUpdatesOpen(true)}
-        >
-          updates
-        </button>
-        <button
-          type="button"
-          className="ghost"
-          onClick={() => setDiagnostics(true)}
-        >
-          diagnostics
-        </button>
-        <button type="button" onClick={() => setAdding(true)}>
-          add a station
-        </button>
-        {/*
+          <button type="button" onClick={() => setAdding(true)}>
+            add a station
+          </button>
+          {/*
           The hint is the label, so it needs a name of its own — a button whose
           entire content is "⌘K" announces itself as "⌘K" and says nothing
           about what it opens.
         */}
-        <button
-          type="button"
-          className="ghost"
-          aria-label="Open the command palette"
-          aria-keyshortcuts="Meta+K Control+K"
-          onClick={() => setPalette(true)}
-        >
-          <span className="hint">{shortcutHint("K")}</span>
-        </button>
-      </header>
+          <button
+            type="button"
+            className="ghost"
+            aria-label="Open the command palette"
+            aria-keyshortcuts="Meta+K Control+K"
+            onClick={() => setPalette(true)}
+          >
+            <span className="hint">{shortcutHint("K")}</span>
+          </button>
+        </header>
+      )}
 
       {state.error && (
         <div className="banner">
@@ -348,7 +356,16 @@ export function App(): React.JSX.Element {
         none of it appears under the new project's name.
       */}
       {showing ? (
-        view === "project" ? (
+        view === "chat" ? (
+          <ChatDesk
+            key={desk.project.project.id}
+            desk={desk}
+            project={desk.project.project}
+            onSettings={() => setView("project")}
+            onMemory={() => setView("inbox")}
+            onAdd={() => setAdding(true)}
+          />
+        ) : view === "project" ? (
           <ProjectView
             projectId={desk.project.project.id}
             projectName={desk.project.project.name}

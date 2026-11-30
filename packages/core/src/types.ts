@@ -20,6 +20,8 @@
  * putting the interface here would make core depend on spawning and I/O.
  */
 
+import type { Station } from "./config.js";
+
 /** What a Station is *for*. Roles change permissions, not just prompts. */
 export const ROLES = ["engineer", "reviewer", "worker", "caller"] as const;
 export type Role = (typeof ROLES)[number];
@@ -190,7 +192,33 @@ export interface HookReport {
 }
 
 /** What a `done` event carries: enough to render a run row without a re-read. */
+export interface LocalHardware {
+  platform: string;
+  cpu: string;
+  threads: number;
+  totalBytes: number;
+  freeBytes: number;
+  local: boolean;
+  gpus: {
+    name: string;
+    totalMiB: number;
+    usedMiB: number | null;
+    utilization: number | null;
+  }[];
+}
+
+export interface ChatTurn {
+  id: string;
+  title: string;
+  parent?: RunId;
+  agents: { station: Station; assignment: "scout" | "planner" | "lead" }[];
+  reason: string;
+  gpuLayers?: number;
+}
+
 export interface RunResultSummary {
+  /** Bounded lead reply for conversation replay without loading terminal logs. */
+  answer?: string;
   status: RunStatus;
   cost: Cost;
   durationMs: number;
@@ -227,6 +255,7 @@ export interface Run {
   prompt: string;
   /** Which cuesheet was executed; absent for a bare single-station prompt. */
   cuesheetId?: string;
+  chat?: ChatTurn;
   /** Stations participating, in cue order. */
   stationIds: string[];
   workspace: string;
@@ -481,6 +510,7 @@ export interface HarnessProbe {
    * the next: an `ollama rm` while the Desk is open is enough.
    */
   models?: readonly string[];
+  modelBytes?: Record<string, number>;
   /** Why the probe failed, when it did. */
   error?: string;
 }

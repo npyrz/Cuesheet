@@ -49,6 +49,8 @@ import {
   type StandbyAnswer,
   type Station,
 } from "@cuesheet/core";
+import { join } from "node:path";
+import { readCodexUsage } from "./codex-usage.js";
 import { observedStation } from "./observe.js";
 import { jsonLineReader, run as spawnRun, which } from "./spawn.js";
 import type {
@@ -79,7 +81,17 @@ export interface CodexOptions {
 }
 
 export function createCodexHarness(options: CodexOptions = {}): Harness {
-  const bin = options.bin ?? CODEX_BIN;
+  const bin = options.bin ?? process.env["CUESHEET_CODEX_BIN"] ?? CODEX_BIN;
+  async function resolveBin() {
+    const local = process.env["LOCALAPPDATA"];
+    if (process.platform === "win32" && local && bin === CODEX_BIN) {
+      const installed = await which(
+        join(local, "Cuesheet", "tools", "node_modules", ".bin", "codex.cmd"),
+      );
+      if (installed) return installed;
+    }
+    return which(bin);
+  }
 
   // Codex reads `AGENTS.md` at the project root and `~/.codex/AGENTS.md` for
   // the user scope. Both were confirmed on disk rather than assumed: the
@@ -106,7 +118,7 @@ export function createCodexHarness(options: CodexOptions = {}): Harness {
     },
 
     async probe(): Promise<HarnessProbeResult> {
-      const binPath = await which(bin);
+      const binPath = await resolveBin();
       if (binPath === null) {
         return {
           installed: false,
@@ -147,12 +159,8 @@ export function createCodexHarness(options: CodexOptions = {}): Harness {
     },
 
     async usage(): Promise<UsageWindow[]> {
-      // Codex reports token counts per turn (`turn.completed.usage`) but says
-      // nothing about plan windows — there is no equivalent of Claude Code's
-      // `rate_limit_event` in the captured streams. So there is no honest
-      // window to report, and M2 will have to get this vendor's limits from
-      // somewhere else. `[]` rather than a fabricated 0%.
-      return [];
+      const path = await resolveBin();
+      return path ? readCodexUsage(path) : [];
     },
 
     contextFiles,
@@ -161,7 +169,7 @@ export function createCodexHarness(options: CodexOptions = {}): Harness {
     connectsMcp: true,
 
     async writeConnectors(connectors: readonly Connector[]): Promise<void> {
-      const binPath = await which(bin);
+      const binPath = await resolveBin();
       if (binPath === null) return;
       for (const connector of connectors) {
         await configureCodexConnector(binPath, connector);
@@ -169,7 +177,7 @@ export function createCodexHarness(options: CodexOptions = {}): Harness {
     },
 
     async run(ctx: RunContext): Promise<RunResult> {
-      const binPath = (await which(bin)) ?? bin;
+      const binPath = (await resolveBin()) ?? bin;
       const args = buildArgs(ctx.station, options.sandbox);
 
       const state = createCodexState(
@@ -179,6 +187,7 @@ export function createCodexHarness(options: CodexOptions = {}): Harness {
         // arrive as `/private/tmp/...`. Comparing a resolved path against an
         // unresolved one denies files that are plainly inside the workspace.
         await observedStation(ctx.station, ctx.workspace.path),
+        ctx.terminalOutput,
       );
 
       const reader = jsonLineReader(
@@ -199,6 +208,7 @@ export function createCodexHarness(options: CodexOptions = {}): Harness {
         // through `cmd.exe`, where argv quoting bugs become injection bugs.
         stdin: ctx.brief,
         signal: ctx.signal,
+        captureStdout: false,
         onStdout: (line) => reader.push(`${line}\n`),
         onStderr: (line) => {
           // Codex logs MCP transport failures to stderr at ERROR level on
@@ -206,7 +216,11 @@ export function createCodexHarness(options: CodexOptions = {}): Harness {
           // noise from the user's own `~/.codex/config.toml`, not this run's
           // problem, and surfacing them makes every run log look broken.
           if (line.trim() === "" || isTransportNoise(line)) return;
-          ctx.emit({ t: "text", chunk: `${line}\n` });
+          ctx.emit(
+            ctx.terminalOutput
+              ? { t: "tool", name: "stderr", input: line }
+              : { t: "text", chunk: `${line}\n` },
+          );
         },
       });
       reader.flush();
@@ -399,6 +413,7 @@ export interface CodexState {
 }
 
 interface InternalState extends CodexState {
+  terminalOutput: boolean;
   tokensIn: number;
   tokensOut: number;
   cacheRead: number;
@@ -408,7 +423,10 @@ interface InternalState extends CodexState {
   announced: Set<string>;
 }
 
-export function createCodexState(station: Station): CodexState {
+export function createCodexState(
+  station: Station,
+  terminalOutput = false,
+): CodexState {
   const state: InternalState = {
     errored: false,
     tokensIn: 0,
@@ -417,6 +435,7 @@ export function createCodexState(station: Station): CodexState {
     pending: [],
     station,
     announced: new Set<string>(),
+    terminalOutput,
     drainCost() {
       const drained = state.pending;
       state.pending = [];
@@ -517,6 +536,22 @@ function mapItem(
       return [];
 
     case "command_execution": {
+      if (
+        state.terminalOutput &&
+        ev["type"] === "item.completed" &&
+        once(state, id, "result")
+      )
+        return [
+          {
+            t: "tool",
+            name: "shell.result",
+            input: {
+              command: item["command"],
+              output: String(item["aggregated_output"] ?? "").slice(-8000),
+              exitCode: item["exit_code"],
+            },
+          },
+        ];
       // Announced once, when it starts. The identical `item.completed` that
       // follows would otherwise render every command twice in the run log.
       if (!once(state, id, "cmd")) return [];

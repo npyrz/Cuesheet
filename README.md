@@ -21,6 +21,8 @@ The current source is building toward `v0.5.0-beta`; it is not a beta release ye
 | Area | Current source |
 |---|---|
 | Daemon and Desk | Working: HTTP/WebSocket daemon, Electron app, React UI, queues, live streams, durable run records in a per-project SQLite store |
+| Chat workspace | Durable project chats, task-based model routing, concurrent read-only subagents, streamed terminals and shared project notes |
+| Local hardware | Windows CPU/RAM and NVIDIA GPU telemetry, with per-turn Ollama GPU layer controls |
 | Harnesses | Claude Code and Codex run real work; Ollama is supported for the `worker` role |
 | Safety and review | Roles, path leashes, two-vendor Gates, Holds, and stop/recovery behavior work |
 | Projects | One daemon serves multiple isolated projects with independent config, history, queues, and events |
@@ -40,6 +42,18 @@ For exact completion criteria and the next build step, see [PLAN-STEP.MD](PLAN-S
 To connect a phone, open **Pocket** in the local Desk and follow the
 [pairing and private HTTPS guide](docs/pocket.md). Pocket uses its own restricted
 loopback listener on port 7374; keep the Desk API on port 7373 local.
+
+## Windows chat workspace
+
+Open a project in the desktop app, choose **New chat**, and send a task. The default **Auto route** selects a ready model using the request, the available roles, and measured usage caps. You can also select the lead explicitly. **Subagents** adds a planning worker for implementation and analysis. Larger edits can also launch a workspace scout. The two read-only delegates can run concurrently and hand their findings to the lead before it edits the workspace.
+
+The left sidebar holds projects and durable conversations. The center shows the selected chat and composer. **View output** selects a turn in the right-side terminal panel, including its commands, file events and model output. **Project settings** opens the existing Station, Gate and run controls.
+
+- Windows can use a dedicated standalone Codex installation via `npm install --prefix "$env:LOCALAPPDATA/Cuesheet/tools" @openai/codex` in PowerShell. Set `CUESHEET_CODEX_BIN` to select a specific executable.
+- Claude Code and Codex use the locally installed, signed-in CLIs. Use **Models → Configure** to name a model and set its role and workspace. Ollama discovers the models on its server through `/api/tags`. Local models handle text tasks and planning.
+- **Shared memory** edits the project's `CUESHEET.md`. Each agent receives these notes, approved Commons facts, and recent chat context. The complete conversation remains available after restart.
+- **Provider usage** shows project token counts and available plan windows. Codex queries its local app server. Claude Code reports the limits present in its run stream.
+- **Ollama GPU settings** shows CPU, memory and available NVIDIA telemetry. The layer count applies to the next turn, including local subagents. Enter zero for CPU, a positive count to request partial offload, or leave it blank for automatic placement. The backend determines actual placement and instantaneous utilization.
 
 ## Why Cuesheet
 

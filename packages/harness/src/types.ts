@@ -166,6 +166,9 @@ export interface CostDelta {
  * them, which is the failure this interface exists to prevent.
  */
 export interface RunContext {
+  gpuLayers?: number;
+  readOnlyTools?: boolean;
+  terminalOutput?: boolean;
   runId: RunId;
   /** The Station this invocation is acting as. */
   stationId: string;

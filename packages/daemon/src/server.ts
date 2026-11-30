@@ -14,6 +14,7 @@ import {
   type HarnessContextFiles,
 } from "./context-audit.js";
 import Fastify, { type FastifyInstance } from "fastify";
+import { registerChatRoutes } from "./chat-routes.js";
 import websocket from "@fastify/websocket";
 import { stat } from "node:fs/promises";
 import type { ContextFile } from "@cuesheet/harness";
@@ -242,6 +243,7 @@ export interface StartDaemonOptions {
 }
 
 export interface ExecutorFactoryDeps {
+  projectRoot?: string;
   /** Reads the currently loaded config. Call per run, never cache the result. */
   config: () => LoadedConfig;
   env: HostEnv;
@@ -941,6 +943,7 @@ function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
     runtimes,
   } = deps;
 
+  registerChatRoutes(app, runtimeFor, prober, knownHarnesses, usage);
   app.get("/health", async () => ({ ok: true, version: DAEMON_VERSION }));
 
   /**

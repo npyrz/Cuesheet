@@ -139,6 +139,8 @@ export interface SpawnOptions {
   signal?: AbortSignal;
   /** Kill the process tree if it outlives this. `0` disables. */
   timeoutMs?: number;
+  /** Streaming consumers can skip retaining another complete copy of stdout. */
+  captureStdout?: boolean;
   onStdout?: (line: string) => void;
   onStderr?: (line: string) => void;
   host?: HostEnv;
@@ -207,7 +209,7 @@ export function run(
     let settled = false;
 
     const outLines = lineReader((line) => {
-      stdout += `${line}\n`;
+      if (options.captureStdout !== false) stdout += `${line}\n`;
       options.onStdout?.(line);
     });
     const errLines = lineReader((line) => {

@@ -2757,6 +2757,12 @@ Ticked means *exercised on a Windows machine*, not *handled in code*. The three 
 
 ---
 
+## Windows chat harness
+
+The Desk now opens a project-scoped chat workspace with an automatic lead model selector, bounded parallel read-only planning and scouting, one lead writer, per-agent streamed logs, per-project conversation history and shared `CUESHEET.md` notes. The daemon owns chat submission, role selection, model probes, history and memory edits. Both existing run stores retain chat turns alongside legacy runs. The Windows hardware view reads NVIDIA telemetry and passes requested GPU layers into Ollama.
+
+Verification lives in `daemon/src/chat.test.ts` for both stores and `harness/src/codex-usage.test.ts` for the captured Codex usage response. On Windows, an RTX 2060 SUPER reported zero loaded model bytes in VRAM for `qwen3:0.6b` at zero GPU layers and 1,849,583,205 bytes at eight. A standalone Codex lead accepted a local planner’s handoff and wrote a verified scratch file. Electron replayed a two-turn chat and its terminal and opened the shared notes. Claude Code was installed but signed out on this test machine. The original phase acceptance criteria remain recorded below.
+
 ## Suggested order of attack
 
 If you want the shortest path to something you can play with, do **Steps 1, 4, 5, 8, 9, 10, 11, 13, 14, 17, 18, 19** first. That's a daemon streaming a fake run into a real Desk in a browser — the whole shape of the app, with no models and no Electron. Everything after that is making it real.

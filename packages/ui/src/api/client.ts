@@ -16,6 +16,7 @@ import type {
   Ledger,
   Limits,
   ListedProject,
+  LocalHardware,
   Project,
   Role,
   Run,
@@ -351,6 +352,50 @@ export async function fetchDiff(
     throw new ApiError(response.status, await errorText(response));
   return response.text();
 }
+
+export const fetchChatMemory = (project: string) =>
+  request<{ text: string; revision: string }>(scope(project) + "/chat-memory");
+export const saveChatMemory = (
+  project: string,
+  text: string,
+  revision: string,
+) =>
+  request<{ text: string; revision: string }>(scope(project) + "/chat-memory", {
+    method: "PUT",
+    body: JSON.stringify({ text, revision }),
+  });
+export interface ChatHead {
+  id: string;
+  title: string;
+  latest: string;
+}
+export const fetchChats = (project: string) =>
+  request<ChatHead[]>(scope(project) + "/chats");
+export const fetchChatModels = (project: string) =>
+  request<Station[]>(scope(project) + "/chat-models");
+export const fetchChatTurns = (project: string, id: string, before?: string) =>
+  request<{ turns: Run[]; before: string | null }>(
+    scope(project) +
+      "/chats/" +
+      encodeURIComponent(id) +
+      "/turns" +
+      (before ? "?before=" + encodeURIComponent(before) : ""),
+  );
+export const fetchHardware = () => request<LocalHardware>("/hardware");
+export const sendChat = (
+  project: string,
+  options: {
+    prompt: string;
+    parent?: string;
+    team: boolean;
+    model?: string;
+    gpuLayers?: number;
+  },
+) =>
+  request<Run>(scope(project) + "/chat-turns", {
+    method: "POST",
+    body: JSON.stringify(options),
+  });
 
 export async function startRun(
   projectId: string,

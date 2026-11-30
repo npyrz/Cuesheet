@@ -67,9 +67,11 @@ import {
 import type { ExecutionContext, RunExecutor } from "./executor.js";
 import { ZERO_COST } from "./executor.js";
 import { renderProjection } from "./projections.js";
+import { readChatMemory } from "./chat-memory.js";
 import { runHook } from "./hooks.js";
 
 export interface HarnessExecutorOptions {
+  projectRoot?: string;
   registry: HarnessRegistry;
   /** Read at run time, not captured, so `reloadConfig()` affects the next run. */
   config: () => LoadedConfig;
@@ -120,7 +122,26 @@ export function createHarnessExecutor(
     // agent some exploration — never the run.
     await options.refreshContext?.().catch(() => undefined);
     const loaded = options.config();
-    const steps = planSteps(loaded, ctx.run);
+    const chat = ctx.run.chat;
+    const lead = chat?.agents.find((agent) => agent.assignment === "lead");
+    const steps: PlannedStep[] = lead
+      ? [{ kind: "station", station: lead.station }]
+      : planSteps(loaded, ctx.run);
+    const facts =
+      chat && options.memoryFacts ? await options.memoryFacts() : [];
+    const notes =
+      chat && options.projectRoot
+        ? (await readChatMemory(options.projectRoot)).text
+        : "";
+    const conversation = [
+      notes && "# CUESHEET.md\n" + notes,
+      facts.length ? renderProjection(facts) : "",
+      ctx.history && "# Earlier chat turns\n" + ctx.history,
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+    let handoff = "";
+    let answer = "";
     // Asked once, before the first step. A cap that arrives mid-run routes the
     // next run rather than this one — re-polling between every cue would spawn
     // a CLI per step to answer a question whose answer moves on the scale of
@@ -186,6 +207,64 @@ export function createHarnessExecutor(
     // caught here and re-thrown after, unchanged.
     let thrown: unknown = null;
     try {
+      if (chat) {
+        if (chat.agents.some((a) => capped.includes(a.station.harness)))
+          throw new HarnessRunError(
+            "A selected provider reached its usage cap before this turn started. Retry to route again.",
+          );
+        const helpers = chat.agents.filter((a) => a.assignment !== "lead");
+        // Only read-only delegates overlap. The lead owns the writing turn after both handoffs settle.
+        const reports = await Promise.all(
+          helpers.map(async ({ assignment, station }) => {
+            const harness = options.registry.get(station.harness);
+            const task =
+              assignment === "scout"
+                ? "Inspect the workspace. Identify relevant files, existing behavior, and checks for the lead."
+                : "Suggest a concise implementation or analysis plan for the lead. Call out assumptions.";
+            try {
+              if (!harness) throw new Error("Provider unavailable.");
+              const brief = [
+                conversation,
+                task,
+                "User request:\n" + ctx.run.prompt,
+              ]
+                .filter(Boolean)
+                .join("\n\n");
+              if (utf8Bytes(brief) > maxBriefBytes)
+                throw new Error("Delegate brief exceeded the project budget.");
+              const began = Date.now();
+              const out = await runStation(ctx, harness, station, env, brief);
+              addCost(cost, out.result.cost);
+              stationCosts.push({
+                stationId: station.id,
+                harness: harness.id,
+                vendor: harness.vendor,
+                cost: out.result.cost ?? { ...ZERO_COST },
+                durationMs: Date.now() - began,
+              });
+              return (
+                station.id +
+                " (" +
+                out.status +
+                "): " +
+                (out.result.error ?? out.transcript).slice(-4000)
+              );
+            } catch (err) {
+              const reason = err instanceof Error ? err.message : String(err);
+              ctx.emit({
+                t: "text",
+                at: new Date().toISOString(),
+                runId: ctx.run.id,
+                stationId: station.id,
+                chunk: "Delegate failed: " + reason,
+              });
+              return station.id + " failed: " + reason;
+            }
+          }),
+        );
+        if (reports.length)
+          handoff = "# Subagent findings\n" + reports.join("\n\n");
+      }
       for (const [index, step] of steps.entries()) {
         if (ctx.signal.aborted) {
           status = "stopped";
@@ -372,12 +451,13 @@ export function createHarnessExecutor(
           break;
         }
 
-        const reviewing = station.role === "reviewer";
+        const reviewing = !chat && station.role === "reviewer";
         const prefix = await commonsPrefix(
           harness,
           station,
           ctx.run.id,
           options,
+          !chat,
         );
         let brief: string;
         if (reviewing) {
@@ -435,7 +515,16 @@ export function createHarnessExecutor(
             });
           }
         } else {
-          brief = `${prefix}${ctx.run.prompt}`;
+          brief = chat
+            ? [
+                prefix,
+                conversation,
+                handoff,
+                "Current user request:\n" + ctx.run.prompt,
+              ]
+                .filter(Boolean)
+                .join("\n\n")
+            : `${prefix}${ctx.run.prompt}`;
         }
 
         // **Refused before it spends anything.** Elision bounds the diff, but
@@ -452,6 +541,7 @@ export function createHarnessExecutor(
 
         const stepStarted = Date.now();
         const outcome = await runStation(ctx, harness, station, env, brief);
+        if (chat) answer = outcome.transcript.slice(-24000);
         lastResult = outcome.result;
         lastStation = station.id;
         addCost(cost, outcome.result.cost);
@@ -536,7 +626,7 @@ export function createHarnessExecutor(
     // has nowhere to put the reason — the queue reads `error` off a thrown
     // value and writes it onto the Run record. Returning `{ status: "failed" }`
     // would land a failed run in the list with no explanation.
-    if (status === "failed") {
+    if (status === "failed" && !chat) {
       throw new HarnessRunError(error ?? "The harness reported a failure.");
     }
 
@@ -548,6 +638,7 @@ export function createHarnessExecutor(
       status,
       cost,
       durationMs: Date.now() - started,
+      ...(chat && { answer }),
       ...(stationCosts.length > 0 && { stations: stationCosts }),
       ...(diff && diff.stat.filesChanged > 0 && { diff: diff.stat }),
       ...(verdicts.length > 0
@@ -559,7 +650,8 @@ export function createHarnessExecutor(
       ...(hooks.length > 0 && { hooks }),
       // A Hold's reason. `failed` throws instead, and the queue reads that
       // message off the thrown value.
-      ...(status === "held" && error !== undefined && { error }),
+      ...((status === "held" || status === "failed") &&
+        error !== undefined && { error }),
     };
   };
 }
@@ -577,13 +669,18 @@ async function commonsPrefix(
   station: Station,
   runId: string,
   options: HarnessExecutorOptions,
+  includeFacts: boolean,
 ): Promise<string> {
   let assembled = "";
 
   // Ollama is the concrete case: it is a completion endpoint with no MCP
   // client and no context file of its own. The daemon assembles the same
   // approved facts into its brief so "no tool loop" never means "no memory".
-  if (harness.contextFiles.length === 0 && options.memoryFacts) {
+  if (
+    includeFacts &&
+    harness.contextFiles.length === 0 &&
+    options.memoryFacts
+  ) {
     const facts = await options.memoryFacts();
     if (facts.length > 0) {
       assembled = `# Cuesheet Commons\n\n${renderProjection(facts)}\n\n`;
@@ -660,7 +757,18 @@ async function runStation(
   });
   const meter = createMeter({ emit });
 
+  if (ctx.run.chat)
+    emit({
+      t: "tool",
+      name: "agent.started",
+      input: { model: station.model ?? harness.id },
+    });
   const result = await harness.run({
+    ...(ctx.run.chat && { terminalOutput: true }),
+    ...(ctx.run.chat?.gpuLayers !== undefined && {
+      gpuLayers: ctx.run.chat.gpuLayers,
+    }),
+    ...(ctx.run.chat && station.role === "reviewer" && { readOnlyTools: true }),
     runId: ctx.run.id,
     stationId: station.id,
     station,
@@ -677,6 +785,12 @@ async function runStation(
   // the meter watched it happen. Same asymmetry as the queue's `reconcileCost`
   // and for the same reason — under-counting is the direction that lets
   // someone blow past a cap.
+  if (ctx.run.chat)
+    emit({
+      t: "tool",
+      name: "agent.finished",
+      input: { status: result.status ?? "done", error: result.error },
+    });
   const settled: RunResult = {
     ...result,
     cost: result.cost ?? meter.total(),

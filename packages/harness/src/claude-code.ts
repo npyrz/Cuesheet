@@ -112,14 +112,16 @@ export function createClaudeCodeHarness(
             error: `\`${bin} --version\` exited ${String(result.code)}.`,
           };
         }
+        const status = await spawnRun(binPath, ["auth", "status", "--json"], {
+          timeoutMs: PROBE_TIMEOUT_MS,
+        });
+        const signedIn =
+          status.code === 0 &&
+          asRecord(JSON.parse(status.stdout) as unknown)?.["loggedIn"] === true;
         return {
           installed: true,
-          // Not a login check, and it does not pretend to be. The CLI has no
-          // cheap "am I authenticated" query, and the alternative — a throwaway
-          // prompt — costs tokens on every poll of `/stations`. A run that
-          // turns out to be unauthenticated fails with the CLI's own message,
-          // which is more useful than a guess made here.
-          authed: true,
+          ...(signedIn ? {} : { error: "Sign in with claude auth login." }),
+          authed: signedIn,
           version: parseVersion(result.stdout),
           binPath,
         };
@@ -162,6 +164,8 @@ export function createClaudeCodeHarness(
     async run(ctx: RunContext): Promise<RunResult> {
       const binPath = (await which(bin)) ?? bin;
       const args = buildArgs(ctx.station, options.permissionMode);
+      if (ctx.readOnlyTools)
+        args.push("--tools", "Read,Grep,Glob", "--strict-mcp-config");
 
       // The Station the *observer* checks against, which is not quite the
       // configured one — see `observedStation`.
@@ -171,6 +175,7 @@ export function createClaudeCodeHarness(
         (windows) => {
           lastSeen = windows;
         },
+        ctx.terminalOutput,
       );
 
       const reader = jsonLineReader(
@@ -190,11 +195,17 @@ export function createClaudeCodeHarness(
         // `cmd.exe`, and argv is where quoting bugs become injection bugs.
         stdin: ctx.brief,
         signal: ctx.signal,
+        captureStdout: false,
         onStdout: (line) => reader.push(`${line}\n`),
         // stderr is diagnostics, not output. Surfaced as text so a failure is
         // readable in the run log instead of vanishing.
         onStderr: (line) => {
-          if (line.trim() !== "") ctx.emit({ t: "text", chunk: `${line}\n` });
+          if (line.trim())
+            ctx.emit(
+              ctx.terminalOutput
+                ? { t: "tool", name: "stderr", input: line }
+                : { t: "text", chunk: `${line}\n` },
+            );
         },
       });
       reader.flush();
@@ -362,6 +373,7 @@ export interface StreamState {
 }
 
 interface InternalState extends StreamState {
+  terminalOutput: boolean;
   onUsage?: (windows: UsageWindow[]) => void;
   seenMessages: Set<string>;
   tokensIn: number;
@@ -379,10 +391,12 @@ export function createStreamState(
   emit: (event: HarnessEvent) => void = () => undefined,
   /** Called whenever the stream reports a limit, so `usage()` can answer. */
   onUsage?: (windows: UsageWindow[]) => void,
+  terminalOutput = false,
 ): StreamState {
   const state: InternalState = {
     errored: false,
     usage: [],
+    terminalOutput,
     ...(onUsage !== undefined && { onUsage }),
     seenMessages: new Set<string>(),
     tokensIn: 0,
@@ -434,11 +448,29 @@ export function mapStreamEvent(
       return mapSystem(ev);
     case "assistant":
       return mapAssistant(ev, s);
-    case "user":
+    case "user": {
+      if (s.terminalOutput) {
+        const content = asRecord(ev["message"])?.["content"];
+        if (Array.isArray(content))
+          return content.flatMap((v) => {
+            const block = asRecord(v);
+            return block?.["type"] === "tool_result" &&
+              typeof block["content"] === "string"
+              ? [
+                  {
+                    t: "tool" as const,
+                    name: "tool.result",
+                    input: block["content"].slice(-8000),
+                  },
+                ]
+              : [];
+          });
+      }
       // Tool *results* are echoed back into the stream. They are the model's
       // input, not its output, and rendering them doubles every tool call in
       // the run log. The `tool` event already recorded that the call happened.
       return [];
+    }
     case "rate_limit_event": {
       // Step 37 wired this up. It still produces no `HarnessEvent` — a limit
       // is a fact about the plan, not something the run did, and showing it in

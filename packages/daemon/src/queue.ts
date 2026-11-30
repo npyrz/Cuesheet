@@ -26,6 +26,7 @@ import {
   type RunResultSummary,
   type RunStatus,
 } from "@cuesheet/core";
+import { chatHistory } from "./chat.js";
 import type { EventBus } from "./bus.js";
 import type { RunStore } from "./store.js";
 import { ZERO_COST, type RunExecutor } from "./executor.js";
@@ -35,6 +36,7 @@ export interface EnqueueInput {
   prompt: string;
   workspace: string;
   cuesheetId?: string;
+  chat?: NonNullable<Run["chat"]>;
   stationIds?: string[];
   kind?: Run["kind"];
 }
@@ -151,6 +153,9 @@ export function createRunQueue(options: RunQueueOptions): RunQueue {
       }
       result = await executor({
         run,
+        ...(run.chat?.parent && {
+          history: await chatHistory(store, run.chat.parent),
+        }),
         signal: controller.signal,
         recordDiff(text) {
           patch = text;
@@ -325,6 +330,7 @@ export function createRunQueue(options: RunQueueOptions): RunQueue {
     async enqueue(input) {
       const run = await store.create({
         prompt: input.prompt,
+        ...(input.chat && { chat: input.chat }),
         workspace: input.workspace,
         ...(input.cuesheetId !== undefined && { cuesheetId: input.cuesheetId }),
         ...(input.stationIds !== undefined && { stationIds: input.stationIds }),

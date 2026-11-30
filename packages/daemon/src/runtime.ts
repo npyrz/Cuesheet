@@ -59,6 +59,10 @@ export function harnessRuntime(
   options: HarnessRuntimeOptions = {},
 ): HarnessRuntime {
   const registry = options.registry ?? defaultHarnessRegistry();
+  const probes = new Map<
+    string,
+    { expires: number; result: ReturnType<HarnessProber> }
+  >();
   return {
     registry,
     executorFactory: ({
@@ -68,6 +72,7 @@ export function harnessRuntime(
       projectId,
       memoryFacts,
       refreshContext,
+      projectRoot,
     }) =>
       createHarnessExecutor({
         registry,
@@ -75,10 +80,17 @@ export function harnessRuntime(
         env,
         projectId,
         memoryFacts,
+        ...(projectRoot && { projectRoot }),
         ...(capped !== undefined && { capped }),
         ...(refreshContext !== undefined && { refreshContext }),
       }),
-    prober: (harness) => registry.probe(harness),
+    prober: (id) => {
+      const cached = probes.get(id);
+      if (cached && cached.expires > Date.now()) return cached.result;
+      const result = registry.probe(id);
+      probes.set(id, { expires: Date.now() + 15_000, result });
+      return result;
+    },
     // `undefined` for a harness nobody registered, which is the answer that
     // warns about nothing — and the one `ollama` gets, since
     // `BUILTIN_HARNESS_IDS` lists it for probe ordering but no build ships it.

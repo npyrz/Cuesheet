@@ -60,6 +60,7 @@ export interface CreateRunInput {
   workspace: string;
   kind?: Run["kind"];
   cuesheetId?: string;
+  chat?: NonNullable<Run["chat"]>;
   stationIds?: string[];
 }
 
@@ -115,6 +116,7 @@ export interface FinishRunInput {
 export interface RunStore {
   create(input: CreateRunInput): Promise<Run>;
   append(runId: RunId, event: RunEvent): Promise<void>;
+  metadata?(runId: RunId): Promise<Run | null>;
   get(runId: RunId): Promise<StoredRun | null>;
   /**
    * Just `diff.patch`, without reading the event log.
@@ -188,6 +190,7 @@ export function newRunRecord(
     kind: input.kind ?? "prompt",
     status: "queued",
     prompt: input.prompt,
+    ...(input.chat && { chat: input.chat }),
     stationIds: input.stationIds ?? [],
     workspace: input.workspace,
     createdAt,
@@ -364,6 +367,8 @@ export function createFileRunStore(
         return patchRun(runId, (run) => applyRunFinish(run, input, finishedAt));
       });
     },
+
+    metadata: readRun,
 
     async get(runId) {
       const run = await readRun(runId);

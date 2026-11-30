@@ -317,7 +317,7 @@ export function useDesk(): DeskApi {
           const pending = buffer.current;
           buffer.current = [];
           resyncing.current = false;
-          for (const event of pending) dispatch({ type: "event", event });
+          dispatch({ type: "events", events: pending });
         }
       }
     },
@@ -332,8 +332,11 @@ export function useDesk(): DeskApi {
     // does not run until the next render, and a second event arriving in
     // this same tick would otherwise fire a duplicate fetch.
     known.current.add(runId);
+    const token = epoch.current;
     void fetchRun(id, runId)
-      .then((detail) => dispatch({ type: "run-detail", detail }))
+      .then((detail) => {
+        if (token === epoch.current) dispatch({ type: "run-detail", detail });
+      })
       .catch(() => {
         // The run may not be on disk yet; the next event tries again.
         known.current.delete(runId);
@@ -386,11 +389,21 @@ export function useDesk(): DeskApi {
     // something that no longer exists has no reason to survive.
     known.current = new Set();
     fetching.current = new Set();
+    let pending: RunEvent[] = [];
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const flush = () => {
+      timer = undefined;
+      const events = pending;
+      pending = [];
+      if (resyncing.current) buffer.current.push(...events);
+      else dispatch({ type: "events", events });
+    };
     const socket = connectEvents(projectId, {
       onEvent(event) {
         if (resyncing.current) buffer.current.push(event);
         else {
-          dispatch({ type: "event", event });
+          pending.push(event);
+          timer ??= setTimeout(flush, 32);
           adopt(projectId, event.runId);
         }
       },
@@ -408,6 +421,7 @@ export function useDesk(): DeskApi {
       // arriving nowhere — unmount, or a project that fails to resolve — would
       // otherwise leave the old resync free to land whenever it settled.
       epoch.current += 1;
+      clearTimeout(timer);
       socket.close();
     };
   }, [projectId, resync, adopt]);
@@ -445,10 +459,9 @@ export function useDesk(): DeskApi {
       try {
         // Always re-fetch: a run opened from the list may predate this
         // session entirely, so its events were never on the socket.
-        dispatch({
-          type: "run-detail",
-          detail: await fetchRun(projectId, runId),
-        });
+        const token = epoch.current;
+        const detail = await fetchRun(projectId, runId);
+        if (token === epoch.current) dispatch({ type: "run-detail", detail });
       } catch (error) {
         fail(error);
       }

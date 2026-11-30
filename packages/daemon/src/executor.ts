@@ -24,6 +24,7 @@ import type {
 
 export interface ExecutionContext {
   run: Run;
+  history?: string;
   /**
    * Publish an event. Fans out to the bus and appends to the run log; the
    * executor does not know or care which. Synchronous — a harness streaming

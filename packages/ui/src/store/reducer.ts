@@ -132,6 +132,7 @@ export type DeskAction =
   /** A full `GET /runs/:id`, which replaces that run's events. */
   | { type: "run-detail"; detail: RunDetail }
   | { type: "event"; event: RunEvent }
+  | { type: "events"; events: RunEvent[] }
   | { type: "select"; runId: RunId | null }
   /**
    * The Desk is now looking at a different project. Everything goes.
@@ -242,6 +243,20 @@ export function deskReducer(state: DeskState, action: DeskAction): DeskState {
       return events.reduce(foldEvent, next);
     }
 
+    case "events": {
+      if (!action.events.length) return state;
+      // Copy each log once per display batch, even when one token arrives per frame.
+      const logs = { ...state.events };
+      const copied = new Set<RunId>();
+      for (const event of action.events) {
+        if (!copied.has(event.runId)) {
+          logs[event.runId] = [...(logs[event.runId] ?? [])];
+          copied.add(event.runId);
+        }
+        logs[event.runId]!.push(event);
+      }
+      return action.events.reduce(foldEvent, { ...state, events: logs });
+    }
     case "event":
       return applyEvent(state, action.event);
 

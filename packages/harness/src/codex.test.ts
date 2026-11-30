@@ -30,6 +30,7 @@ import {
   codexHarness,
   codexConnectorArgs,
   createCodexState,
+  createCodexHarness,
   isTransportNoise,
   mapCodexEvent,
   parseVersion,
@@ -108,7 +109,9 @@ describe("the harness itself", () => {
   it("reports no usage window rather than inventing one", async () => {
     // Codex's stream carries token counts but nothing about plan windows. A
     // fabricated 0% on the limits strip is worse than an absent row.
-    expect(await codexHarness.usage()).toEqual([]);
+    expect(
+      await createCodexHarness({ bin: "cuesheet-missing-codex" }).usage(),
+    ).toEqual([]);
   });
 });
 

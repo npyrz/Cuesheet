@@ -418,6 +418,10 @@ export async function openSqliteRunStore(
       return next;
     },
 
+    async metadata(runId) {
+      return readRun(runId);
+    },
+
     async get(runId) {
       const run = readRun(runId);
       if (!run) return null;
