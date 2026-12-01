@@ -139,6 +139,13 @@ describe("buildArgs", () => {
     expect(buildArgs(station({ model: "gpt-5" }))).toContain("gpt-5");
   });
 
+  it("maps effort onto Codex's reasoning setting, before the stdin marker", () => {
+    expect(buildArgs(station())).not.toContain("-c");
+    const args = buildArgs(station({ effort: "max" }));
+    expect(args).toContain("model_reasoning_effort=xhigh");
+    expect(args.at(-1)).toBe("-");
+  });
+
   it("cannot put the prompt in argv, because it is never given one", () => {
     // The injection guard, enforced by the signature rather than by care:
     // `buildArgs` takes a Station and no brief, so there is no argument for a

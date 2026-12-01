@@ -26,6 +26,10 @@ import type { Station } from "./config.js";
 export const ROLES = ["engineer", "reviewer", "worker", "caller"] as const;
 export type Role = (typeof ROLES)[number];
 
+/** Reasoning effort levels, in the order they cost. */
+export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
+export type Effort = (typeof EFFORTS)[number];
+
 /**
  * The integration for one runtime. Open, not an enum: a harness is meant to be
  * replaceable and third-party harnesses can live outside this repo.

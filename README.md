@@ -21,9 +21,9 @@ The current source is building toward `v0.5.0-beta`; it is not a beta release ye
 | Area | Current source |
 |---|---|
 | Daemon and Desk | Working: HTTP/WebSocket daemon, Electron app, React UI, queues, live streams, durable run records in a per-project SQLite store |
-| Chat workspace | Durable project chats, task-based model routing, concurrent read-only subagents, streamed terminals and shared project notes |
+| Chat workspace | Durable project chats, a coordinator that picks the lead, up to two read-only helpers, and each one's model and effort (Claude Code tiers and effort, Codex effort), streamed per-agent terminals, and shared project notes. Effort flags are unit-tested; a live run with each provider is still pending |
 | Local hardware | Windows CPU/RAM and NVIDIA GPU telemetry, device offload profiles, and llmfit model recommendations |
-| Harnesses | Claude Code and Codex run real work; Ollama is supported for the `worker` role |
+| Harnesses | Claude Code and Codex run real work; Ollama is supported for the `worker` role, with a fixed context window, thinking off, and a no-false-claims system prompt |
 | Safety and review | Roles, path leashes, two-vendor Gates, Holds, and stop/recovery behavior work |
 | Projects | One daemon serves multiple isolated projects with independent config, history, queues, and events |
 | Limits and cost | Usage reporting, pre-run refusal, role-safe fallback routing, and the project ledger work |

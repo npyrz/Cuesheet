@@ -548,8 +548,13 @@ export function createHarnessExecutor(
         if (chat) {
           answer = outcome.transcript.slice(-24000);
           const router = chat.coordinator;
+          // A local router does not rewrite a cloud lead's report: the lead
+          // already read the helpers' findings, and a 2 GB model paraphrasing
+          // an Opus answer only loses detail. Local leads still get the
+          // summary, which is where merging helper output earns its call.
           if (
             router &&
+            !(router.harness === "ollama" && station.harness !== "ollama") &&
             (chat.kind !== "edit" ||
               outcome.observedWrite ||
               Boolean(outcome.result.diff?.stat.filesChanged)) &&
@@ -561,7 +566,7 @@ export function createHarnessExecutor(
               if ((await options.capped?.())?.includes(router.harness))
                 throw Error("Coordinator usage cap reached");
               const brief = [
-                "Answer the user as the coordinating agent. Summarize what the agents actually accomplished and verified. Preserve requested deliverables, links, exact answers and any unresolved errors. The lead is authoritative about edits and verification. Read-only helper reports are suggestions, never evidence that changes were made. Preserve any reported inability to finish.",
+                'Reply to the user directly, as the coordinating agent. Lead with the result itself: the requested deliverable, exact answer or change, then one short note on what was verified and anything left unfinished. No preamble and no report headings such as "Summary of actions". Use concise markdown. Preserve links, exact values and unresolved errors. The lead is authoritative about edits and verification. Read-only helper reports are suggestions, never evidence that changes were made. Preserve any reported inability to finish.',
                 conversation.slice(-6000),
                 "Request: " + ctx.run.prompt,
                 handoff,

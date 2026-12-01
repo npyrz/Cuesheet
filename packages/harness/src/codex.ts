@@ -357,6 +357,14 @@ export function buildArgs(station: Station, sandbox?: string): string[] {
     sandbox ?? sandboxFor(station),
   ];
   if (station.model) args.push("--model", station.model);
+  // Codex tops out at `xhigh`; `max` is Claude's word for the same ceiling.
+  // A bare word is not valid TOML, and `-c` falls back to a literal string.
+  if (station.effort)
+    args.push(
+      "-c",
+      "model_reasoning_effort=" +
+        (station.effort === "max" ? "xhigh" : station.effort),
+    );
   args.push("-");
   return args;
 }

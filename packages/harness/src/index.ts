@@ -111,6 +111,11 @@ export {
   seatRefusal,
   OLLAMA_BIN,
   OLLAMA_DEFAULT_HOST,
+  fitLocal,
+  LOCAL_BRIEF_CHARS,
+  LOCAL_CTX,
+  LOCAL_OUTPUT,
+  LOCAL_SYSTEM_PROMPT,
 } from "./ollama.js";
 export type { OllamaOptions, OllamaState } from "./ollama.js";
 

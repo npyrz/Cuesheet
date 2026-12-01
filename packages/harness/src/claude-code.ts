@@ -343,6 +343,7 @@ export function buildArgs(
     permissionMode,
   ];
   if (station.model) args.push("--model", station.model);
+  if (station.effort) args.push("--effort", station.effort);
   return args;
 }
 

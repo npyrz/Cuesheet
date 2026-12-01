@@ -1,8 +1,19 @@
 import { mkdtemp, rmdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { run, resolveHost } from "@cuesheet/harness";
-import type { ChatTurn, Station } from "@cuesheet/core";
+import {
+  fitLocal,
+  LOCAL_BRIEF_CHARS,
+  LOCAL_CTX,
+  run,
+  resolveHost,
+} from "@cuesheet/harness";
+import {
+  EFFORTS,
+  type ChatTurn,
+  type Effort,
+  type Station,
+} from "@cuesheet/core";
 import { ChatError } from "./chat.js";
 import type { HarnessProber } from "./stations.js";
 
@@ -17,11 +28,28 @@ export type AskModel = (
   signal?: AbortSignal,
   layers?: number,
 ) => Promise<string>;
+/**
+ * Model tiers the coordinator may pick from, per provider. Only Claude Code's
+ * aliases are stable enough to hard-code — they always mean "the latest of that
+ * size". Codex model names churn with every release, so a Codex seat keeps its
+ * own default model and the coordinator tunes only its effort.
+ */
+export const MODEL_TIERS: Readonly<Record<string, readonly string[]>> = {
+  "claude-code": ["haiku", "sonnet", "opus"],
+};
+const TUNABLE_EFFORT = new Set(["claude-code", "codex"]);
+/** Helpers gather context for the lead; paying `max` for that is waste. */
+const HELPER_CEILING: Effort = "medium";
+/** The model a Claude Code seat with no pinned model routes and summarises with. */
+const ROUTER_TIER = "haiku";
+
 const routeSchema = {
   type: "object",
   properties: {
     kind: { type: "string", enum: ["answer", "inspect", "edit"] },
     lead: { type: "integer", minimum: 0 },
+    lead_model: { type: "string" },
+    lead_effort: { type: "string", enum: [...EFFORTS] },
     helpers: {
       type: "array",
       maxItems: 2,
@@ -30,6 +58,8 @@ const routeSchema = {
         properties: {
           id: { type: "integer", minimum: 0 },
           task: { type: "string" },
+          model: { type: "string" },
+          effort: { type: "string", enum: [...EFFORTS] },
         },
         required: ["id", "task"],
       },
@@ -38,6 +68,37 @@ const routeSchema = {
   },
   required: ["kind", "lead", "helpers", "reason"],
 };
+
+/**
+ * Applies the coordinator's model and effort choice to a seat, ignoring
+ * anything off the menu. A model pinned in `cuesheet.toml` wins: the user
+ * chose it on purpose, and a router quietly overriding config is the kind of
+ * surprise that makes two machines produce different work.
+ */
+export function tuneSeat(
+  seat: Station,
+  model: unknown,
+  effort: unknown,
+  ceiling: Effort = "max",
+): Station {
+  const tiers = MODEL_TIERS[seat.harness] ?? [];
+  const tuned: Station = { ...seat };
+  if (!seat.model && typeof model === "string" && tiers.includes(model))
+    tuned.model = model;
+  if (
+    !seat.effort &&
+    TUNABLE_EFFORT.has(seat.harness) &&
+    typeof effort === "string" &&
+    (EFFORTS as readonly string[]).includes(effort)
+  ) {
+    const level = Math.min(
+      EFFORTS.indexOf(effort as Effort),
+      EFFORTS.indexOf(ceiling),
+    );
+    tuned.effort = EFFORTS[level]!;
+  }
+  return tuned;
+}
 
 export function modelCaller(probe: HarnessProber): AskModel {
   return async (station, brief, json, signal, layers) => {
@@ -55,12 +116,22 @@ export function modelCaller(probe: HarnessProber): AskModel {
             stream: false,
             think: false,
             ...(json && { format: routeSchema }),
+            keep_alive: "10m",
+            // The harness's window, not a per-call size: a different `num_ctx`
+            // reloads the model, and the helper and summary reuse it.
             options: {
               temperature: 0,
               num_predict: json ? 450 : 1200,
+              num_ctx: LOCAL_CTX,
               ...(layers !== undefined && { num_gpu: layers }),
             },
-            messages: [{ role: "user", content: brief }],
+            // Both ends survive: the routing rules come first, the request last.
+            messages: [
+              {
+                role: "user",
+                content: fitLocal(brief, LOCAL_BRIEF_CHARS, 4000),
+              },
+            ],
           }),
         },
       );
@@ -93,7 +164,14 @@ export function modelCaller(probe: HarnessProber): AskModel {
               "--color",
               "never",
             ];
-      if (station.model) args.push("--model", station.model);
+      // Routing and summarising are short structured jobs: an unpinned Claude
+      // seat does them on the smallest tier, and every seat at low effort.
+      const model =
+        station.model ??
+        (station.harness === "claude-code" ? ROUTER_TIER : undefined);
+      if (model) args.push("--model", model);
+      if (station.harness === "claude-code") args.push("--effort", "low");
+      else args.push("-c", "model_reasoning_effort=low");
       if (station.harness === "codex") args.push("-");
       const result = await run(bin, args, {
         cwd: dir,
@@ -128,17 +206,21 @@ export async function chooseTeam(
   const roster = eligible.map((s, i) => ({
     id: i,
     provider: s.harness,
-    model: s.model ?? s.id,
+    model: s.model ?? "default",
     access:
       s.harness === "ollama"
-        ? "text only"
+        ? "text only, local and free"
         : s.role === "engineer"
           ? "workspace read/write"
           : "workspace read only",
+    ...(!s.model &&
+      MODEL_TIERS[s.harness] && { models: MODEL_TIERS[s.harness] }),
+    ...(!s.effort && TUNABLE_EFFORT.has(s.harness) && { efforts: EFFORTS }),
   }));
   const brief = [
     "Choose a lead and zero to two read-only assistants for this task. Select a single agent for simple work. All agents already receive conversation history and the shared project notes. An answer from the notes is a text-only task. Prefer a local model for text-only work. An edit requires a workspace writer, inspection requires a workspace reader. Assign helpers only for separate useful tasks.",
-    "Return only JSON with kind (one of answer, inspect, edit), lead (integer roster ID), helpers (empty array or objects with integer id and a specific task), and reason (short explanation).",
+    "Spend as little as the work allows. Where a roster entry lists models, pick one: haiku for lookups and simple reads, sonnet for most coding, opus only for hard reasoning, architecture or subtle bugs. Where it lists efforts, pick one: low for short answers and lookups, medium for ordinary edits, high for multi-file changes or debugging, xhigh or max only when the task is genuinely hard. Helpers stay cheap: a local model, or haiku/sonnet at low or medium effort.",
+    "Return only JSON with kind (one of answer, inspect, edit), lead (integer roster ID), lead_model and lead_effort (from that entry's lists, omit when it has none), helpers (empty array or objects with integer id, a specific task, and optional model and effort), and reason (short explanation).",
     JSON.stringify(roster),
     "Shared project memory and conversation: " + context.slice(-8000),
     "User task: " + prompt.slice(0, 12000),
@@ -160,7 +242,14 @@ export async function chooseTeam(
       const plan = JSON.parse(raw.slice(start, end + 1)) as {
         kind: string;
         lead: number;
-        helpers?: { id: number; task: string }[];
+        lead_model?: unknown;
+        lead_effort?: unknown;
+        helpers?: {
+          id: number;
+          task: string;
+          model?: unknown;
+          effort?: unknown;
+        }[];
         reason?: string;
       };
       if (
@@ -181,10 +270,19 @@ export async function chooseTeam(
         /\b(?:read.only (?:task|review)|do not (?:edit|modify|change|write)|without (?:editing|modifying|changing))\b/i.test(
           command,
         ) || /^(?:explain|plan|how|review|describe|why)\b/i.test(command);
-      const kind =
+      const asked =
         requestsEdit && !readOnly
           ? "edit"
           : (plan.kind as "edit" | "inspect" | "answer");
+      // With no workspace agent at all, a small local router's "inspect" — or an
+      // "edit" the prompt never asked for — is usually a writing task it misread. Refusing it outright leaves a
+      // local-only setup unable to answer anything; answering from the chat
+      // context — and saying so in the reason — is the useful failure. An
+      // explicitly requested edit still refuses: nothing here can make one.
+      const blind =
+        (asked === "inspect" || (asked === "edit" && !requestsEdit)) &&
+        eligible.every((s) => s.harness === "ollama");
+      const kind = blind ? "answer" : asked;
       const canLead = (s: Station) =>
         kind === "answer" ||
         (s.harness !== "ollama" && (kind !== "edit" || s.role === "engineer"));
@@ -215,27 +313,37 @@ export async function chooseTeam(
           assignment,
           task: helper.task.trim().slice(0, 800),
           station: {
-            ...seat,
+            ...tuneSeat(seat, helper.model, helper.effort, HELPER_CEILING),
             id: assignment + "/" + seat.id,
             role: seat.harness === "ollama" ? "worker" : "reviewer",
           },
         });
       }
+      // The router's model and effort describe the seat it picked. When that
+      // pick was refused and another seat substituted, the substitute keeps
+      // its defaults rather than inheriting a choice made for something else.
+      const kept = lead === eligible[plan.lead];
+      const tunedLead = kept
+        ? tuneSeat(lead, plan.lead_model, plan.lead_effort)
+        : lead;
       agents.push({
         assignment: "lead",
         station:
           kind !== "edit" && lead.harness !== "ollama"
-            ? { ...lead, role: "reviewer" }
-            : lead,
+            ? { ...tunedLead, role: "reviewer" }
+            : tunedLead,
       });
       return {
         coordinator,
         kind,
         agents,
         reason:
-          typeof plan.reason === "string"
+          (typeof plan.reason === "string"
             ? plan.reason.slice(0, 260)
-            : "Assigned by " + coordinator.id,
+            : "Assigned by " + coordinator.id) +
+          (blind
+            ? " (No workspace agent is available, either none is connected or all are at their usage cap, so this was answered from the chat context without reading files.)"
+            : ""),
       };
     } catch (err) {
       if (err instanceof ChatError) throw err;

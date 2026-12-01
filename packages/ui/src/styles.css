@@ -1,7 +1,12 @@
 /*
  * Plain CSS with custom properties. No framework, on purpose: the plan says
  * pick one and stop thinking about it, and a build with zero UI dependencies
- * is one less thing between here and a packaged app.
+ * is one less thing between here and a packaged app. (The one dependency is
+ * the bundled JetBrains Mono font, which is data, not a framework.)
+ *
+ * **Dark only, since the terminal-style workspace.** The history below
+ * describes the two-theme design this file used to carry; the ramps still
+ * hold each hue's light-ground step, but no role maps onto them today.
  *
  * ## Two layers, and the second one never holds a colour
  *
@@ -42,18 +47,23 @@
   --n-5: #b3bcc7;
   --n-6: #8b95a3;
   --n-7: #5d6875;
-  --n-8: #262d36;
-  --n-9: #1a1f26;
-  --n-10: #14181d;
-  --n-11: #11151a;
-  --n-12: #0d0f12;
+  /* The dark end is warm-neutral, close to a terminal's own background,
+     rather than blue-grey: the Desk sits beside CLI agents all day and
+     should read as one more of them. */
+  --n-8: #2a2826;
+  --n-9: #1c1b1a;
+  --n-10: #141413;
+  --n-11: #100f0f;
+  --n-12: #0b0b0a;
 
   /* Each hue has a light step for dark backgrounds and a dark step for light
      ones. Two steps rather than a full ramp because two is what is used —
      a ramp nobody walks is a ramp that goes stale. */
+  --clay-4: #d97757;
+  --clay-7: #b0502f;
   --blue-4: #6ea8fe;
   --blue-7: #1d4ed8;
-  --green-4: #4ade80;
+  --green-4: #86d993;
   --green-7: #15803d;
   --amber-4: #fbbf24;
   --amber-7: #a16207;
@@ -90,9 +100,11 @@
   --tracking-caps: 0.16em;
   --tracking-wide: 0.06em;
 
+  /* Bundled (see `main.tsx`), so the Desk looks the same on a Windows box
+     without Cascadia as on a Mac. The rest is the fallback while it loads. */
   --mono:
-    ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono",
-    monospace;
+    "JetBrains Mono Variable", "JetBrains Mono", "Cascadia Mono", ui-monospace,
+    SFMono-Regular, Menlo, Consolas, monospace;
 
   /* ── Edges and depth ───────────────────────────────────────────────── */
   --radius-sm: 4px;
@@ -123,32 +135,16 @@
   --text: var(--n-3);
   --muted: var(--n-6);
   --dim: var(--n-7);
-  --accent: var(--blue-4);
+  --accent: var(--clay-4);
   --on-accent: var(--n-12);
+  --info: var(--blue-4);
   --ok: var(--green-4);
   --warn: var(--amber-4);
   --bad: var(--red-4);
-  color-scheme: dark light;
-}
-
-@media (prefers-color-scheme: light) {
-  :root {
-    /* The same ladder, walked from the other end. `--muted` and `--dim` swap
-       steps rather than taking new values: fainter means darker on a light
-       ground and lighter on a dark one, and that is the whole difference. */
-    --bg: var(--n-1);
-    --panel: var(--n-0);
-    --panel-2: var(--n-2);
-    --line: var(--n-4);
-    --text: var(--n-11);
-    --muted: var(--n-7);
-    --dim: var(--n-6);
-    --accent: var(--blue-7);
-    --on-accent: var(--n-0);
-    --ok: var(--green-7);
-    --warn: var(--amber-7);
-    --bad: var(--red-7);
-  }
+  /* Dark only, on purpose. The workspace is a wall of terminals, and a light
+     theme for the chrome around them read as two apps sharing a window. The
+     light steps of each hue stay in the ramp for a future light terminal. */
+  color-scheme: dark;
 }
 
 * {
@@ -169,6 +165,23 @@ select,
 textarea {
   font: inherit;
   color: inherit;
+}
+
+/* One base for every field, so a dialog nobody restyled does not fall back
+   to the browser's grey box. Components that want a bare field (the chat
+   composer) override it with a more specific rule. */
+textarea,
+select,
+input:not([type="checkbox"], [type="radio"], [type="range"]) {
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+textarea:focus,
+select:focus,
+input:not([type="checkbox"], [type="radio"], [type="range"]):focus {
+  border-color: var(--accent);
+  outline: none;
 }
 
 /* ── Shell ───────────────────────────────────────────────────────────── */

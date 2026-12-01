@@ -240,14 +240,7 @@ export function createOllamaHarness(options: OllamaOptions = {}): Harness {
         response = await doFetch(`${base}/api/chat`, {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            model,
-            stream: true,
-            ...(ctx.gpuLayers !== undefined && {
-              options: { num_gpu: ctx.gpuLayers },
-            }),
-            messages: [{ role: "user", content: ctx.brief }],
-          }),
+          body: JSON.stringify(localRequest(model, ctx.brief, ctx.gpuLayers)),
           signal: ctx.signal,
         });
       } catch (error) {
@@ -319,6 +312,92 @@ export function createOllamaHarness(options: OllamaOptions = {}): Harness {
   };
 }
 
+// ── The local harness ───────────────────────────────────────────────────────
+
+/**
+ * What a local seat is told before its brief. Small models are the ones most
+ * likely to narrate work they never did, and the lead reads this seat's report
+ * as a suggestion — so the contract is: no tools, no claims of action, and say
+ * what is missing rather than invent it.
+ */
+export const LOCAL_SYSTEM_PROMPT = [
+  "You are a local model working inside Cuesheet, alongside other agents.",
+  "You have no tools: you cannot read files, run commands or change anything. Work only from the text you are given.",
+  "Never claim to have edited, run, tested or verified anything.",
+  "If the answer depends on code or facts you were not shown, name exactly what is missing instead of guessing.",
+  "Be concise and concrete. Prefer short markdown bullets, and code blocks for code.",
+].join("\n");
+
+/**
+ * One window for every local call — routing, helper, summary.
+ *
+ * Fixed rather than sized per brief because Ollama reloads a model whenever
+ * `num_ctx` changes, and one chat turn calls the same small model up to three
+ * times; a per-call size paid a reload each time and made `keep_alive`
+ * pointless. 8K rather than 16K because the KV cache for that window lives in
+ * the same VRAM the GPU-layer estimate already spent on weights, and on an
+ * 8 GB card the larger window pushed layers back to the CPU. Ollama's own
+ * default (2–4K) is the one value that is never right: it truncates silently.
+ */
+export const LOCAL_CTX = 8192;
+export const LOCAL_OUTPUT = 2048;
+/** Conservative chars-per-token: code and JSON tokenize worse than prose. */
+const CHARS_PER_TOKEN = 3;
+/** What fits in the window once the answer and the system prompt have room. */
+export const LOCAL_BRIEF_CHARS =
+  (LOCAL_CTX - LOCAL_OUTPUT - 256) * CHARS_PER_TOKEN;
+
+/**
+ * Cuts `text` to `max` characters, keeping `head` characters from the front
+ * and the rest from the end, with the cut marked. Past `num_ctx` Ollama drops
+ * the *beginning* without saying so; cutting here instead means choosing what
+ * survives. A helper brief keeps its end (the request comes last); a routing
+ * brief keeps both ends (instructions first, request last).
+ */
+export function fitLocal(text: string, max: number, head = 0): string {
+  if (text.length <= max) return text;
+  const mark = "\n[…context omitted to fit the local model's window…]\n";
+  const keepHead = Math.min(head, max);
+  const keepTail = Math.max(0, max - keepHead - mark.length);
+  return text.slice(0, keepHead) + mark + text.slice(text.length - keepTail);
+}
+
+/**
+ * The `/api/chat` body for a local run.
+ *
+ * `think: false` because thinking tokens count against `num_predict`: a
+ * small qwen3 can spend its whole budget reasoning and stop at
+ * `done_reason: "length"` with no answer. The coordinator already sends it
+ * to the same models, so both paths behave alike.
+ */
+export function localRequest(
+  model: string,
+  brief: string,
+  gpuLayers?: number,
+): Record<string, unknown> {
+  const system = LOCAL_SYSTEM_PROMPT;
+  return {
+    model,
+    stream: true,
+    think: false,
+    // Kept warm between the routing call, the helper turn and the summary, so
+    // one chat turn loads the weights once.
+    keep_alive: "10m",
+    options: {
+      num_ctx: LOCAL_CTX,
+      num_predict: LOCAL_OUTPUT,
+      temperature: 0.2,
+      ...(gpuLayers !== undefined && { num_gpu: gpuLayers }),
+    },
+    messages: [
+      { role: "system", content: system },
+      {
+        role: "user",
+        content: fitLocal(brief, LOCAL_BRIEF_CHARS - system.length),
+      },
+    ],
+  };
+}
 /** The default instance, registered by `defaultHarnesses()`. */
 export const ollamaHarness: Harness = createOllamaHarness();
 

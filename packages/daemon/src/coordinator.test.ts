@@ -59,10 +59,87 @@ describe("automatic task routing", () => {
     );
     expect(plan.coordinator?.id).toBe("cloud");
   });
+  it("applies the router's model and effort, capping helpers and honouring pinned config", async () => {
+    const roster: Station[] = [
+      {
+        id: "claude-code",
+        harness: "claude-code",
+        role: "engineer",
+        workspace: "studio",
+      },
+      {
+        id: "pinned",
+        harness: "claude-code",
+        model: "sonnet",
+        effort: "low",
+        role: "reviewer",
+        workspace: "studio",
+      },
+      ...seats,
+    ];
+    let brief = "";
+    const plan = await chooseTeam(
+      "Refactor the queue",
+      "",
+      roster,
+      async (_s, b) => {
+        brief = b;
+        return JSON.stringify({
+          kind: "edit",
+          lead: 0,
+          lead_model: "opus",
+          lead_effort: "high",
+          helpers: [
+            { id: 1, task: "Map the queue", model: "opus", effort: "max" },
+            { id: 0, task: "List the tests", model: "gpt-9", effort: "max" },
+          ],
+          reason: "Multi-file change",
+        });
+      },
+      gpu,
+    );
+    expect(brief).toContain('"models":["haiku","sonnet","opus"]');
+    const [pinned, scout, lead] = plan.agents.map((a) => a.station);
+    expect([pinned?.model, pinned?.effort]).toEqual(["sonnet", "low"]);
+    expect([scout?.model, scout?.effort]).toEqual([undefined, "medium"]);
+    expect([lead?.model, lead?.effort]).toEqual(["opus", "high"]);
+  });
+  it("answers locally, and says so, when only local models exist and the router asks to inspect", async () => {
+    const plan = await chooseTeam(
+      "Give an example changelog entry",
+      "",
+      seats.slice(0, 1),
+      async () => '{"kind":"inspect","lead":0,"helpers":[],"reason":"r"}',
+      gpu,
+    );
+    expect(plan.kind).toBe("answer");
+    expect(plan.agents.at(-1)?.station.harness).toBe("ollama");
+    expect(plan.reason).toContain("without reading files");
+    const guessed = await chooseTeam(
+      "Give an example entry with a code block",
+      "",
+      seats.slice(0, 1),
+      async () => '{"kind":"edit","lead":0,"helpers":[]}',
+      gpu,
+    );
+    expect(guessed.kind).toBe("answer");
+  });
+  it("does not hand a refused pick's model and effort to its substitute", async () => {
+    const plan = await chooseTeam(
+      "Fix the failing test in queue.ts",
+      "",
+      seats,
+      async () =>
+        '{"kind":"edit","lead":0,"lead_effort":"max","helpers":[],"reason":"r"}',
+      gpu,
+    );
+    expect(plan.agents.at(-1)?.station.harness).toBe("codex");
+    expect(plan.agents.at(-1)?.station.effort).toBeUndefined();
+  });
   it("refuses workspace tasks without a workspace agent", async () => {
     await expect(
       chooseTeam(
-        "edit",
+        "Fix the failing test in queue.ts",
         "",
         seats.slice(0, 1),
         async () => '{"kind":"edit","lead":0}',

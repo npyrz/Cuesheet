@@ -26,7 +26,11 @@ import { createMeter } from "./meter.js";
 import {
   createOllamaHarness,
   createOllamaState,
+  fitLocal,
   listModels,
+  LOCAL_BRIEF_CHARS,
+  LOCAL_CTX,
+  localRequest,
   mapOllamaEvent,
   ollamaHarness,
   parseTags,
@@ -762,3 +766,44 @@ function context(options: ContextOptions = {}) {
     },
   } as unknown as Parameters<typeof ollamaHarness.run>[0];
 }
+
+describe("localRequest", () => {
+  type Body = {
+    think: boolean;
+    options: { num_ctx: number; num_predict: number; num_gpu?: number };
+    messages: { role: string; content: string }[];
+  };
+  it("sends a system contract, one fixed window, and no thinking", () => {
+    const small = localRequest("qwen3:1.7b", "Summarise.") as Body;
+    const large = localRequest("m", "x".repeat(20000), 8) as Body;
+    expect(small.messages[0]?.role).toBe("system");
+    expect(small.messages[0]?.content).toContain("no tools");
+    expect(small.think).toBe(false);
+    // The same window for every brief, so the model is never reloaded.
+    expect(small.options.num_ctx).toBe(LOCAL_CTX);
+    expect(large.options.num_ctx).toBe(LOCAL_CTX);
+    expect(small.options.num_gpu).toBeUndefined();
+    expect(large.options.num_gpu).toBe(8);
+  });
+
+  it("cuts an oversized brief from the front, keeping the request", () => {
+    const body = localRequest(
+      "m",
+      "OLD".repeat(30000) + "\nCurrent user request: ship it",
+    ) as Body;
+    const content = body.messages[1]?.content ?? "";
+    expect(content.length).toBeLessThanOrEqual(LOCAL_BRIEF_CHARS);
+    expect(content).toContain("context omitted");
+    expect(content.endsWith("ship it")).toBe(true);
+  });
+});
+
+describe("fitLocal", () => {
+  it("keeps both ends when asked, and leaves short text alone", () => {
+    expect(fitLocal("short", 100)).toBe("short");
+    const cut = fitLocal("RULES" + "x".repeat(500) + "REQUEST", 120, 5);
+    expect(cut.startsWith("RULES")).toBe(true);
+    expect(cut.endsWith("REQUEST")).toBe(true);
+    expect(cut.length).toBeLessThanOrEqual(120);
+  });
+});

@@ -24,7 +24,7 @@ import {
   projectConfigFile,
   resolveUserPath,
 } from "./paths.js";
-import { ROLES } from "./types.js";
+import { EFFORTS, ROLES } from "./types.js";
 
 // ── Schemas ─────────────────────────────────────────────────────────────────
 
@@ -46,6 +46,12 @@ export const StationSchema = z.object({
   harness: z.string().min(1),
   role: z.enum(ROLES),
   model: z.string().min(1).optional(),
+  /**
+   * Reasoning effort, passed to CLIs that take one (`claude --effort`, Codex's
+   * `model_reasoning_effort`). Absent means the provider's own default — the
+   * coordinator sets it per turn so a one-line answer does not pay for `max`.
+   */
+  effort: z.enum(EFFORTS).optional(),
   /** May be `~/code/api`; expanded at use, not at parse. See `expandHome`. */
   workspace: z.string().min(1).optional(),
   /** Allow globs. Absent means "nothing" — the leash defaults to deny. */

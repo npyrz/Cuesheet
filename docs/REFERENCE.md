@@ -269,6 +269,18 @@ Station IDs must start with an alphanumeric character and may contain letters,
 digits, dots, dashes, and underscores. `paths` and `deny` are optional, but an
 absent or empty allow list denies every path. Deny rules always win.
 
+`model` and `effort` are optional. `effort` is one of `low`, `medium`, `high`,
+`xhigh` or `max`; Claude Code receives it as `--effort`, Codex as
+`model_reasoning_effort` (`max` becomes `xhigh`), and Ollama ignores it.
+
+In a chat, the coordinator picks a model and effort for every seat that does not
+pin them: Claude Code from `haiku`, `sonnet` and `opus`, and Codex for effort
+only, keeping its own default model. Helpers are capped at `medium`. A value set
+in `cuesheet.toml` always wins over the coordinator. The coordinator's own
+routing and summary calls use `haiku` at `low` effort when its seat has no pinned
+model. Local Ollama seats run with a fixed 8K context, thinking off, a 2,048-token
+answer cap, and a system prompt that forbids claiming any action. Briefs longer
+than the window are trimmed, and the cut is marked.
 `warn_at` defaults to `0.85`, `block_at` to `0.97`, `when_capped` to an
 empty mapping, and `max_brief_bytes` to `200000`. A fallback must keep the same role, and its harness must support
 that role. Cuesheet refuses unsafe reseating instead of silently changing what

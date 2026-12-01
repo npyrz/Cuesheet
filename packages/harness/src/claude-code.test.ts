@@ -94,6 +94,13 @@ describe("buildArgs", () => {
     expect(buildArgs(station({ model: undefined }))).not.toContain("--model");
   });
 
+  it("passes the coordinator's effort through, and omits it when unset", () => {
+    expect(buildArgs(station({ effort: "high" })).join(" ")).toContain(
+      "--effort high",
+    );
+    expect(buildArgs(station())).not.toContain("--effort");
+  });
+
   it("never puts the prompt in argv", () => {
     // The prompt is text the user typed; on Windows a `.cmd` is routed through
     // `cmd.exe`, and argv is where quoting bugs become injection bugs.

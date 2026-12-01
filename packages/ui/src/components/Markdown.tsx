@@ -1,0 +1,60 @@
+import { memo, useMemo } from "react";
+import { parseMarkdown, type Inline } from "../markdown.js";
+
+function Spans({ parts }: { parts: Inline[] }) {
+  return (
+    <>
+      {parts.map((p, i) =>
+        p.kind === "code" ? (
+          <code key={i}>{p.text}</code>
+        ) : p.kind === "bold" ? (
+          <strong key={i}>{p.text}</strong>
+        ) : (
+          p.text
+        ),
+      )}
+    </>
+  );
+}
+
+/** Renders an agent's answer. See `markdown.ts` for why there is no HTML path. */
+export const Markdown = memo(function Markdown({ text }: { text: string }) {
+  const blocks = useMemo(() => parseMarkdown(text), [text]);
+  return (
+    <div className="md">
+      {blocks.map((b, i) =>
+        b.kind === "code" ? (
+          <pre key={i} data-lang={b.lang || undefined}>
+            <code>{b.text}</code>
+          </pre>
+        ) : b.kind === "heading" ? (
+          <p key={i} className="md-h" data-level={b.level}>
+            <Spans parts={b.text} />
+          </p>
+        ) : b.kind === "list" ? (
+          b.ordered ? (
+            <ol key={i}>
+              {b.items.map((item, j) => (
+                <li key={j}>
+                  <Spans parts={item} />
+                </li>
+              ))}
+            </ol>
+          ) : (
+            <ul key={i}>
+              {b.items.map((item, j) => (
+                <li key={j}>
+                  <Spans parts={item} />
+                </li>
+              ))}
+            </ul>
+          )
+        ) : (
+          <p key={i}>
+            <Spans parts={b.text} />
+          </p>
+        ),
+      )}
+    </div>
+  );
+});

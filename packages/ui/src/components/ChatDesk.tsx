@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { ListedProject, Run, RunEvent } from "@cuesheet/core";
+import type { ListedProject, Run, RunEvent, Station } from "@cuesheet/core";
 import { isTerminalStatus } from "@cuesheet/core/types";
 import {
   fetchChats,
@@ -10,6 +10,7 @@ import {
 import type { DeskApi } from "../store/useDesk.js";
 import { SharedMemory } from "./SharedMemory.js";
 import { PlanUsage } from "./ProviderSettings.js";
+import { Markdown } from "./Markdown.js";
 import "../chat.css";
 
 const label = (id: string) =>
@@ -24,6 +25,14 @@ const issue = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const emptyEvents: RunEvent[] = [];
 const time = (s: string) =>
   new Date(s).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+
+function finishLine(input: unknown): string {
+  const { status, error } = (input ?? {}) as {
+    status?: string;
+    error?: string;
+  };
+  return (status ?? "done") + (error ? ": " + error : "") + "\n";
+}
 
 function eventLine(e: RunEvent): string {
   switch (e.t) {
@@ -49,9 +58,13 @@ function eventLine(e: RunEvent): string {
       if (e.name === "stderr" || e.name === "tool.result")
         return "\n" + String(e.input) + "\n";
       return e.name === "agent.started"
-        ? "▶ Started\n"
+        ? "▶ " +
+            String(
+              (e.input as { model?: string } | undefined)?.model ?? "agent",
+            ) +
+            " started\n"
         : e.name === "agent.finished"
-          ? "\n■ " + JSON.stringify(e.input)
+          ? "\n■ " + finishLine(e.input)
           : "\n$ " +
             e.name +
             " " +
@@ -64,6 +77,31 @@ function eventLine(e: RunEvent): string {
     default:
       return "";
   }
+}
+
+/** `opus · high`, or the provider's name when the seat runs its default model. */
+function seatLabel(station: Station): string {
+  return [station.model ?? label(station.harness), station.effort]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+type AgentState = "queued" | "running" | "done" | "failed" | "stopped";
+function agentState(lines: RunEvent[], run: Run): AgentState {
+  const finished = lines.findLast(
+    (e) => e.t === "tool" && e.name === "agent.finished",
+  );
+  if (finished && finished.t === "tool") {
+    const status = (finished.input as { status?: string } | undefined)?.status;
+    return status === "failed" || status === "stopped" ? status : "done";
+  }
+  if (isTerminalStatus(run.status))
+    return run.status === "done"
+      ? "done"
+      : run.status === "failed"
+        ? "failed"
+        : "stopped";
+  return lines.length ? "running" : "queued";
 }
 
 const Terminals = memo(function Terminals({
@@ -89,33 +127,33 @@ const Terminals = memo(function Terminals({
   if (!run?.chat)
     return (
       <div className="no-term">
-        <span aria-hidden="true">›_</span>
+        <pre aria-hidden="true">{"$ cuesheet agents\n  (idle)\n\n_"}</pre>
         <p>No agents running</p>
-        <small>Agent output appears here when you send a task.</small>
+        <small>
+          Send a task and the coordinator opens a window here for each agent it
+          assigns: the lead, plus up to two helpers.
+        </small>
       </div>
     );
   return (
-    <>
+    <div className="term-grid" data-count={run.chat.agents.length}>
       {run.chat.agents.map(({ station, assignment, task }) => {
         const lines = groups.get(station.id) ?? emptyEvents;
-        const ended = lines.some(
-          (e) => e.t === "tool" && e.name === "agent.finished",
-        );
+        const state = agentState(lines, run);
         return (
-          <details className="agent-term" key={run.id + station.id} open>
-            <summary>
-              <i
-                className={
-                  "signal " +
-                  (lines.length && !ended && !isTerminalStatus(run.status)
-                    ? "active"
-                    : "")
-                }
-              />
+          <section
+            className="term"
+            data-state={state}
+            data-lead={assignment === "lead" || undefined}
+            key={run.id + station.id}
+          >
+            <header>
+              <i className="signal" />
               <b>{assignment}</b>
-              <span>{station.model ?? label(station.harness)}</span>
-            </summary>
-            {task && <p className="terminal-task">{task}</p>}
+              <span className="term-model">{seatLabel(station)}</span>
+              <span className="term-state">{state}</span>
+            </header>
+            {task && <p className="term-task"># {task}</p>}
             <pre
               tabIndex={0}
               aria-label={assignment + " terminal"}
@@ -126,17 +164,18 @@ const Terminals = memo(function Terminals({
             >
               {lines.length
                 ? lines.slice(-160).map(eventLine).join("").slice(-16000)
-                : isTerminalStatus(run.status)
-                  ? "No recorded output"
-                  : "Queued…"}
+                : state !== "queued"
+                  ? "no recorded output"
+                  : assignment === "lead" && run.chat!.agents.length > 1
+                    ? "waiting for helpers to report…"
+                    : "queued…"}
             </pre>
-          </details>
+          </section>
         );
       })}
-    </>
+    </div>
   );
 });
-
 interface Props {
   desk: DeskApi;
   project: ListedProject;
@@ -286,34 +325,48 @@ export function ChatDesk({ desk, project, onSettings, onMemory }: Props) {
       if (token === epoch.current) setLoading(false);
     }
   };
+  const local =
+    state.stations?.harnesses.find((p) => p.harness === "ollama")?.models ?? [];
+  const disconnected =
+    state.stations?.harnesses.filter(
+      (p) => ["codex", "claude-code"].includes(p.harness) && !p.authed,
+    ) ?? [];
+  const elsewhere = state.runs.filter(
+    (r) => r.chat && r.chat.id !== active && !isTerminalStatus(r.status),
+  );
+  const title = heads.find((h) => h.id === active)?.title ?? "new chat";
   return (
     <main className="chat-desk" id="work">
-      <aside className="chat-nav">
+      <aside className="chat-nav" aria-label="Projects and status">
         <div className="wordmark">
-          <span aria-hidden="true">≋</span> Cuesheet
+          <span aria-hidden="true">▍</span>cuesheet
+          <small>{state.connection === "open" ? "online" : "offline"}</small>
         </div>
         <button className="new-chat" onClick={() => open(null)}>
-          ＋ New chat
+          <span aria-hidden="true">+</span> new chat
         </button>
         <h3>
-          Projects{" "}
+          projects
           <button aria-label="Open another project" onClick={desk.closeProject}>
-            ＋
+            + open
           </button>
         </h3>
-        {desk.projects.map((p) => (
-          <button
-            className="nav-item"
-            aria-current={p.id === project.id ? "page" : undefined}
-            key={p.id}
-            disabled={p.status !== "ok"}
-            onClick={() => void desk.switchTo(p.id)}
-          >
-            <span aria-hidden="true">▱</span>
-            {p.name}
-          </button>
-        ))}
-        <h3>Chats</h3>
+        <div className="project-list">
+          {desk.projects.map((p) => (
+            <button
+              className="nav-item"
+              aria-current={p.id === project.id ? "page" : undefined}
+              key={p.id}
+              title={p.root}
+              disabled={p.status !== "ok"}
+              onClick={() => void desk.switchTo(p.id)}
+            >
+              <span aria-hidden="true">{p.id === project.id ? "▸" : " "}</span>
+              {p.name}
+            </button>
+          ))}
+        </div>
+        <h3>chats</h3>
         <div className="chat-list">
           {heads.map((h) => (
             <button
@@ -328,40 +381,45 @@ export function ChatDesk({ desk, project, onSettings, onMemory }: Props) {
               {h.title}
             </button>
           ))}
-          {!heads.length && <small>No chats yet</small>}
+          {!heads.length && <small>no chats yet</small>}
         </div>
-        <footer>
-          <PlanUsage desk={desk} />
-          <button onClick={() => setMemory(true)}>Shared memory</button>
-          <button onClick={onSettings}>Project settings</button>
-          {state.stations?.harnesses
-            .filter(
-              (p) => ["codex", "claude-code"].includes(p.harness) && !p.authed,
-            )
-            .map((p) => (
-              <button key={p.harness} onClick={onSettings}>
-                Connect {label(p.harness)}
-              </button>
+        <PlanUsage desk={desk} />
+        {local.length > 0 && (
+          <section className="local-models">
+            <h3>local models</h3>
+            {local.map((m) => (
+              <div key={m}>
+                <i className="signal active" />
+                {m}
+              </div>
             ))}
-          <div>
+          </section>
+        )}
+        <footer>
+          {disconnected.map((p) => (
+            <button key={p.harness} className="warn" onClick={onSettings}>
+              ! connect {label(p.harness)}
+            </button>
+          ))}
+          <button onClick={() => setMemory(true)}>shared memory</button>
+          <button onClick={onSettings}>settings</button>
+          <div className="daemon">
             <i
               className={
                 "signal " + (state.connection === "open" ? "active" : "")
               }
             />
             {state.connection === "open"
-              ? "Daemon connected"
-              : "Connecting to daemon…"}
+              ? "daemon connected"
+              : "connecting to daemon…"}
           </div>
         </footer>
       </aside>
-      <section className="chat-stage">
+      <section className="chat-stage" aria-label="Chat">
         <header>
-          <span>{project.name}</span>
-          <span aria-hidden="true"> / </span>
-          <strong>
-            {heads.find((h) => h.id === active)?.title ?? "New chat"}
-          </strong>
+          <span>~/{project.name}</span>
+          <span aria-hidden="true">›</span>
+          <strong title={title}>{title}</strong>
         </header>
         <div
           className="dialogue"
@@ -373,52 +431,83 @@ export function ChatDesk({ desk, project, onSettings, onMemory }: Props) {
         >
           {!active ? (
             <div className="welcome">
-              <div className="cue-glyph" aria-hidden="true">
-                ≋
-              </div>
+              <pre aria-hidden="true">{"▍cuesheet"}</pre>
               <h1>What are we working on?</h1>
               <p>
-                Start a task in <b>{project.name}</b>.
+                Tasks in <b>{project.name}</b> are auto-routed: a coordinator
+                picks the lead, any helpers, and each one's model and effort.
               </p>
+              <ul>
+                <li>
+                  <kbd>enter</kbd> send
+                </li>
+                <li>
+                  <kbd>shift+enter</kbd> new line
+                </li>
+              </ul>
             </div>
           ) : (
             <>
               {before && (
-                <button onClick={() => void older()} disabled={loading}>
-                  Earlier turns
+                <button
+                  className="older"
+                  onClick={() => void older()}
+                  disabled={loading}
+                >
+                  ↑ earlier turns
                 </button>
               )}
-              {loading && <small>Loading conversation…</small>}
-              {shown.map((r) => {
-                return (
-                  <article className="chat-turn" key={r.id}>
-                    <div className="bubble">
-                      <small>You · {time(r.createdAt)}</small>
-                      <p>{r.prompt}</p>
+              {loading && <small>loading conversation…</small>}
+              {shown.map((r) => (
+                <article
+                  className="chat-turn"
+                  key={r.id}
+                  data-focused={r.id === focused?.id || undefined}
+                >
+                  <div className="prompt">
+                    <span aria-hidden="true">&gt;</span>
+                    <p>{r.prompt}</p>
+                    <time dateTime={r.createdAt}>{time(r.createdAt)}</time>
+                  </div>
+                  <div className="response" data-status={r.status}>
+                    <div className="reply-head">
+                      <i className="signal" />
+                      <b>router</b>
+                      {r.chat?.kind && <span>{r.chat.kind}</span>}
+                      <small>{r.status}</small>
                     </div>
-                    <div className="response">
-                      <div>
-                        <i className="signal" />
-                        <b>Cuesheet router</b>
-                        <small>{r.status}</small>
+                    {r.chat?.reason && (
+                      <p className="reason">⎿ {r.chat.reason}</p>
+                    )}
+                    {r.chat && (
+                      <ul className="team" aria-label="Assigned agents">
+                        {r.chat.agents.map((a) => (
+                          <li key={a.station.id}>
+                            <b>{a.assignment}</b> {seatLabel(a.station)}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    {(r.result?.answer || !isTerminalStatus(r.status)) && (
+                      <div className="answer">
+                        {r.result?.answer ? (
+                          <Markdown text={r.result.answer} />
+                        ) : (
+                          "agents working, live output is in the terminals →"
+                        )}
                       </div>
-                      <p>
-                        {r.result?.answer ||
-                          (isTerminalStatus(r.status)
-                            ? ""
-                            : "Agents are working. Follow their terminals for live output.")}
-                      </p>
-                      {(r.error || r.result?.error) && (
-                        <p role="alert">{r.error ?? r.result?.error}</p>
-                      )}
-                      <button onClick={() => setFocus(r.id)}>
-                        {r.chat?.agents.length} agent
-                        {r.chat?.agents.length === 1 ? "" : "s"} · View output
+                    )}
+                    {(r.error || r.result?.error) && (
+                      <p role="alert">{r.error ?? r.result?.error}</p>
+                    )}
+                    {r.id !== focused?.id && (
+                      <button className="link" onClick={() => setFocus(r.id)}>
+                        show this turn's terminals →
                       </button>
-                    </div>
-                  </article>
-                );
-              })}
+                    )}
+                  </div>
+                </article>
+              ))}
             </>
           )}
           <div ref={bottom} />
@@ -429,12 +518,12 @@ export function ChatDesk({ desk, project, onSettings, onMemory }: Props) {
             .filter((s) => s.runId === last?.id)
             .map((s) => (
               <div key={s.id} className="chat-ask">
-                {s.ask}
+                <span>? {s.ask}</span>
                 <button onClick={() => void desk.answer(s.id, "go")}>
-                  Allow
+                  allow
                 </button>
                 <button onClick={() => void desk.answer(s.id, "no")}>
-                  Decline
+                  decline
                 </button>
               </div>
             ))}
@@ -444,10 +533,14 @@ export function ChatDesk({ desk, project, onSettings, onMemory }: Props) {
               void submit();
             }}
           >
+            <span className="caret" aria-hidden="true">
+              &gt;
+            </span>
             <textarea
               aria-label="Task"
               ref={field}
-              placeholder={active ? "Reply to this chat…" : "Describe a task…"}
+              rows={2}
+              placeholder={active ? "reply to this chat…" : "describe a task…"}
               value={text}
               onChange={(e) => setText(e.target.value)}
               onKeyDown={(e) => {
@@ -461,57 +554,55 @@ export function ChatDesk({ desk, project, onSettings, onMemory }: Props) {
                 }
               }}
             />
-            <div className="composer-tools">
-              <span className="routing-label">
-                <i className="signal active" /> Auto route
-              </span>
-              {activeRun ? (
-                <button
-                  type="button"
-                  className="send"
-                  onClick={() => void desk.stop(last.id)}
-                >
-                  Stop
-                </button>
-              ) : (
-                <button
-                  className="send"
-                  disabled={busy || loading || !text.trim()}
-                  type="submit"
-                >
-                  {busy ? "Routing…" : "Send ↑"}
-                </button>
-              )}
-            </div>
           </form>
+          <div className="composer-tools">
+            <span className="routing-label">
+              <i className="signal active" /> auto route · model + effort per
+              agent
+            </span>
+            {activeRun ? (
+              <button
+                type="button"
+                className="send stop"
+                onClick={() => void desk.stop(last.id)}
+              >
+                ■ stop
+              </button>
+            ) : (
+              <button
+                className="send"
+                disabled={busy || loading || !text.trim()}
+                onClick={() => void submit()}
+              >
+                {busy ? "routing…" : "send ⏎"}
+              </button>
+            )}
+          </div>
         </div>
       </section>
-      <aside className="inspector">
+      <aside className="inspector" aria-label="Agent terminals">
         <header>
-          <strong>Agent terminals</strong>
+          <strong>agents</strong>
+          {focused?.chat?.reason && (
+            <span title={focused.chat.reason}>
+              {focused.chat.coordinator
+                ? "routed by " + seatLabel(focused.chat.coordinator)
+                : focused.chat.reason}
+            </span>
+          )}
           <small>{focused?.chat?.agents.length ?? 0}</small>
         </header>
-        <div className="inspector-scroll">
-          {state.runs
-            .filter(
-              (r) =>
-                r.chat && r.chat.id !== active && !isTerminalStatus(r.status),
-            )
-            .map((r) => (
-              <button
-                key={r.id}
-                className="nav-item"
-                onClick={() => open(r.chat!.id)}
-              >
+        {elsewhere.length > 0 && (
+          <div className="elsewhere">
+            {elsewhere.map((r) => (
+              <button key={r.id} onClick={() => open(r.chat!.id)}>
                 <i className="signal active" />
                 {r.status} · {r.chat!.title}
               </button>
             ))}
-          {focused?.chat && (
-            <p className="route-reason">
-              {focused.chat.reason} · {time(focused.createdAt)}
-            </p>
-          )}
+          </div>
+        )}
+        <div className="inspector-scroll">
           <Terminals run={focused} events={log} />
         </div>
       </aside>

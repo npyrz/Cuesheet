@@ -2,7 +2,8 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 
 /** Where the daemon listens. Mirrors `DEFAULT_PORT` in `@cuesheet/core`. */
-const DAEMON = "127.0.0.1:7373";
+// Overridable so the Desk can be pointed at a second, isolated daemon.
+const DAEMON = process.env["CUESHEET_DAEMON"] ?? "127.0.0.1:7373";
 
 export default defineConfig({
   plugins: [react()],
