@@ -5,12 +5,15 @@ import {
   fetchChats,
   fetchChatTurns,
   sendChat,
+  uploadFile,
   type ChatHead,
 } from "../api/client.js";
+import { admit, formatSize, isImage, type Picked } from "../attachments.js";
 import type { DeskApi } from "../store/useDesk.js";
 import { SharedMemory } from "./SharedMemory.js";
 import { PlanUsage } from "./ProviderSettings.js";
 import { Markdown } from "./Markdown.js";
+import { GitDesk } from "./GitDesk.js";
 import "../chat.css";
 
 const label = (id: string) =>
@@ -176,6 +179,51 @@ const Terminals = memo(function Terminals({
     </div>
   );
 });
+let nextFileKey = 0;
+/** A queued file: an image shows itself, anything else shows its name. */
+function PickedChip({
+  picked,
+  onRemove,
+  disabled,
+}: {
+  picked: Picked;
+  onRemove: () => void;
+  disabled: boolean;
+}) {
+  const { file } = picked;
+  const [preview, setPreview] = useState<string | null>(null);
+  // Created and revoked in the same effect: StrictMode runs effects twice in
+  // development, and a URL made during render would be revoked by the first
+  // cleanup while still on screen. An object URL pins the bytes until revoked.
+  useEffect(() => {
+    if (!isImage(file.type)) return;
+    const url = URL.createObjectURL(file);
+    setPreview(url);
+    return () => {
+      URL.revokeObjectURL(url);
+      setPreview(null);
+    };
+  }, [file]);
+  return (
+    <li className="attach-chip" title={file.name}>
+      {preview ? (
+        <img src={preview} alt="" />
+      ) : (
+        <span aria-hidden="true">▤</span>
+      )}
+      <span className="attach-name">{file.name}</span>
+      <small>{formatSize(file.size)}</small>
+      <button
+        type="button"
+        aria-label={"Remove " + file.name}
+        disabled={disabled}
+        onClick={onRemove}
+      >
+        ×
+      </button>
+    </li>
+  );
+}
 interface Props {
   desk: DeskApi;
   project: ListedProject;
@@ -191,11 +239,23 @@ export function ChatDesk({ desk, project, onSettings, onMemory }: Props) {
   const [focus, setFocus] = useState<string | null>(null);
   const [text, setText] = useState("");
   const [memory, setMemory] = useState(false);
+  // Per session, not per project: the workspace remounts on a project switch,
+  // and someone reviewing changes across repos should stay in the git view.
+  const [view, pickView] = useState<"chat" | "git">(() =>
+    sessionStorage.getItem("cuesheet.view") === "git" ? "git" : "chat",
+  );
+  const setView = useCallback((v: "chat" | "git") => {
+    sessionStorage.setItem("cuesheet.view", v);
+    pickView(v);
+  }, []);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [files, setFiles] = useState<Picked[]>([]);
+  const [dragging, setDragging] = useState(false);
   const epoch = useRef(0);
   const field = useRef<HTMLTextAreaElement>(null);
+  const picker = useRef<HTMLInputElement>(null);
   const bottom = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
   const state = desk.state;
@@ -275,21 +335,55 @@ export function ChatDesk({ desk, project, onSettings, onMemory }: Props) {
     setTurns([]);
     setBefore(null);
     setText("");
+    setFiles([]);
     setError("");
     setBusy(false);
     setLoading(!!id);
     follow.current = true;
     field.current?.focus();
   }, []);
+  const attach = (incoming: File[]) => {
+    if (!incoming.length || busy) return;
+    const { accepted, problems } = admit(files, incoming);
+    setError(problems.join(" "));
+    if (accepted.length)
+      setFiles((old) => [
+        ...old,
+        ...accepted.map((i) => ({
+          // Not `crypto.randomUUID()`: it does not exist outside a secure
+          // context, and the phone client will reach this over plain HTTP.
+          key: "file-" + String(nextFileKey++),
+          file: incoming[i]!,
+        })),
+      ]);
+  };
   const submit = async () => {
-    if (busy || loading || activeRun || !text.trim()) return;
+    if (busy || loading || activeRun || (!text.trim() && !files.length)) return;
     const token = epoch.current;
     setBusy(true);
     setError("");
     try {
+      // Uploaded one at a time, and the id kept on the entry: if the send
+      // below fails, a retry must not store the same bytes again.
+      const sent: Picked[] = [];
+      try {
+        for (const item of files) {
+          sent.push(
+            item.id
+              ? item
+              : { ...item, id: (await uploadFile(project.id, item.file)).id },
+          );
+        }
+      } finally {
+        if (epoch.current === token && sent.length)
+          setFiles((old) =>
+            old.map((o) => sent.find((s) => s.key === o.key) ?? o),
+          );
+      }
       const run = await sendChat(project.id, {
         prompt: text.trim(),
         ...(last && { parent: last.id }),
+        ...(sent.length > 0 && { attachments: sent.map((s) => s.id!) }),
       });
       if (epoch.current !== token || !run.chat) return;
       const head = { id: run.chat.id, title: run.chat.title, latest: run.id };
@@ -298,6 +392,7 @@ export function ChatDesk({ desk, project, onSettings, onMemory }: Props) {
       setFocus(run.id);
       setTurns((old) => [...old.filter((r) => r.id !== run.id), run]);
       setText("");
+      setFiles([]);
       follow.current = true;
     } catch (e) {
       if (epoch.current === token) setError(issue(e));
@@ -342,7 +437,25 @@ export function ChatDesk({ desk, project, onSettings, onMemory }: Props) {
           <span aria-hidden="true">▍</span>cuesheet
           <small>{state.connection === "open" ? "online" : "offline"}</small>
         </div>
-        <button className="new-chat" onClick={() => open(null)}>
+        <nav className="view-tabs" role="tablist" aria-label="Workspace view">
+          {(["chat", "git"] as const).map((v) => (
+            <button
+              key={v}
+              role="tab"
+              aria-selected={view === v}
+              onClick={() => setView(v)}
+            >
+              {v === "chat" ? "› chat" : "⎇ git"}
+            </button>
+          ))}
+        </nav>
+        <button
+          className="new-chat"
+          onClick={() => {
+            setView("chat");
+            open(null);
+          }}
+        >
           <span aria-hidden="true">+</span> new chat
         </button>
         <h3>
@@ -374,6 +487,7 @@ export function ChatDesk({ desk, project, onSettings, onMemory }: Props) {
               title={h.title}
               aria-current={h.id === active ? "page" : undefined}
               onClick={() => {
+                setView("chat");
                 if (active !== h.id) open(h.id);
               }}
               key={h.id}
@@ -415,197 +529,290 @@ export function ChatDesk({ desk, project, onSettings, onMemory }: Props) {
           </div>
         </footer>
       </aside>
-      <section className="chat-stage" aria-label="Chat">
-        <header>
-          <span>~/{project.name}</span>
-          <span aria-hidden="true">›</span>
-          <strong title={title}>{title}</strong>
-        </header>
-        <div
-          className="dialogue"
-          onScroll={(e) => {
-            const el = e.currentTarget;
-            follow.current =
-              el.scrollHeight - el.clientHeight - el.scrollTop < 96;
-          }}
-        >
-          {!active ? (
-            <div className="welcome">
-              <pre aria-hidden="true">{"▍cuesheet"}</pre>
-              <h1>What are we working on?</h1>
-              <p>
-                Tasks in <b>{project.name}</b> are auto-routed: a coordinator
-                picks the lead, any helpers, and each one's model and effort.
-              </p>
-              <ul>
-                <li>
-                  <kbd>enter</kbd> send
-                </li>
-                <li>
-                  <kbd>shift+enter</kbd> new line
-                </li>
-              </ul>
-            </div>
-          ) : (
-            <>
-              {before && (
-                <button
-                  className="older"
-                  onClick={() => void older()}
-                  disabled={loading}
-                >
-                  ↑ earlier turns
-                </button>
-              )}
-              {loading && <small>loading conversation…</small>}
-              {shown.map((r) => (
-                <article
-                  className="chat-turn"
-                  key={r.id}
-                  data-focused={r.id === focused?.id || undefined}
-                >
-                  <div className="prompt">
-                    <span aria-hidden="true">&gt;</span>
-                    <p>{r.prompt}</p>
-                    <time dateTime={r.createdAt}>{time(r.createdAt)}</time>
-                  </div>
-                  <div className="response" data-status={r.status}>
-                    <div className="reply-head">
-                      <i className="signal" />
-                      <b>router</b>
-                      {r.chat?.kind && <span>{r.chat.kind}</span>}
-                      <small>{r.status}</small>
-                    </div>
-                    {r.chat?.reason && (
-                      <p className="reason">⎿ {r.chat.reason}</p>
-                    )}
-                    {r.chat && (
-                      <ul className="team" aria-label="Assigned agents">
-                        {r.chat.agents.map((a) => (
-                          <li key={a.station.id}>
-                            <b>{a.assignment}</b> {seatLabel(a.station)}
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                    {(r.result?.answer || !isTerminalStatus(r.status)) && (
-                      <div className="answer">
-                        {r.result?.answer ? (
-                          <Markdown text={r.result.answer} />
-                        ) : (
-                          "agents working, live output is in the terminals →"
+      {view === "git" ? (
+        <GitDesk key={project.id} project={project} />
+      ) : (
+        <>
+          <section className="chat-stage" aria-label="Chat">
+            <header>
+              <span>~/{project.name}</span>
+              <span aria-hidden="true">›</span>
+              <strong title={title}>{title}</strong>
+            </header>
+            <div
+              className="dialogue"
+              onScroll={(e) => {
+                const el = e.currentTarget;
+                follow.current =
+                  el.scrollHeight - el.clientHeight - el.scrollTop < 96;
+              }}
+            >
+              {!active ? (
+                <div className="welcome">
+                  <pre aria-hidden="true">{"▍cuesheet"}</pre>
+                  <h1>What are we working on?</h1>
+                  <p>
+                    Tasks in <b>{project.name}</b> are auto-routed: a
+                    coordinator picks the lead, any helpers, and each one's
+                    model and effort.
+                  </p>
+                  <ul>
+                    <li>
+                      <kbd>enter</kbd> send
+                    </li>
+                    <li>
+                      <kbd>shift+enter</kbd> new line
+                    </li>
+                  </ul>
+                </div>
+              ) : (
+                <>
+                  {before && (
+                    <button
+                      className="older"
+                      onClick={() => void older()}
+                      disabled={loading}
+                    >
+                      ↑ earlier turns
+                    </button>
+                  )}
+                  {loading && <small>loading conversation…</small>}
+                  {shown.map((r) => (
+                    <article
+                      className="chat-turn"
+                      key={r.id}
+                      data-focused={r.id === focused?.id || undefined}
+                    >
+                      <div className="prompt">
+                        <span aria-hidden="true">&gt;</span>
+                        <p>{r.prompt}</p>
+                        {r.chat?.attachments && (
+                          <ul className="attach-list" aria-label="Attachments">
+                            {r.chat.attachments.map((a) => (
+                              <li className="attach-chip" key={a.id}>
+                                <span aria-hidden="true">
+                                  {isImage(a.type) ? "▣" : "▤"}
+                                </span>
+                                <span className="attach-name">{a.name}</span>
+                                <small>{formatSize(a.size)}</small>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                        <time dateTime={r.createdAt}>{time(r.createdAt)}</time>
+                      </div>
+                      <div className="response" data-status={r.status}>
+                        <div className="reply-head">
+                          <i className="signal" />
+                          <b>router</b>
+                          {r.chat?.kind && <span>{r.chat.kind}</span>}
+                          <small>{r.status}</small>
+                        </div>
+                        {r.chat?.reason && (
+                          <p className="reason">⎿ {r.chat.reason}</p>
+                        )}
+                        {r.chat && (
+                          <ul className="team" aria-label="Assigned agents">
+                            {r.chat.agents.map((a) => (
+                              <li key={a.station.id}>
+                                <b>{a.assignment}</b> {seatLabel(a.station)}
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                        {(r.result?.answer || !isTerminalStatus(r.status)) && (
+                          <div className="answer">
+                            {r.result?.answer ? (
+                              <Markdown text={r.result.answer} />
+                            ) : (
+                              "agents working, live output is in the terminals →"
+                            )}
+                          </div>
+                        )}
+                        {(r.error || r.result?.error) && (
+                          <p role="alert">{r.error ?? r.result?.error}</p>
+                        )}
+                        {r.id !== focused?.id && (
+                          <button
+                            className="link"
+                            onClick={() => setFocus(r.id)}
+                          >
+                            show this turn's terminals →
+                          </button>
                         )}
                       </div>
-                    )}
-                    {(r.error || r.result?.error) && (
-                      <p role="alert">{r.error ?? r.result?.error}</p>
-                    )}
-                    {r.id !== focused?.id && (
-                      <button className="link" onClick={() => setFocus(r.id)}>
-                        show this turn's terminals →
-                      </button>
-                    )}
-                  </div>
-                </article>
-              ))}
-            </>
-          )}
-          <div ref={bottom} />
-        </div>
-        <div className="compose-area">
-          {error && <p role="alert">{error}</p>}
-          {state.standbys
-            .filter((s) => s.runId === last?.id)
-            .map((s) => (
-              <div key={s.id} className="chat-ask">
-                <span>? {s.ask}</span>
-                <button onClick={() => void desk.answer(s.id, "go")}>
-                  allow
-                </button>
-                <button onClick={() => void desk.answer(s.id, "no")}>
-                  decline
-                </button>
-              </div>
-            ))}
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              void submit();
-            }}
-          >
-            <span className="caret" aria-hidden="true">
-              &gt;
-            </span>
-            <textarea
-              aria-label="Task"
-              ref={field}
-              rows={2}
-              placeholder={active ? "reply to this chat…" : "describe a task…"}
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-              onKeyDown={(e) => {
-                if (
-                  e.key === "Enter" &&
-                  !e.shiftKey &&
-                  !e.nativeEvent.isComposing
-                ) {
+                    </article>
+                  ))}
+                </>
+              )}
+              <div ref={bottom} />
+            </div>
+            <div
+              className="compose-area"
+              data-dragging={dragging || undefined}
+              onDragOver={(e) => {
+                if (e.dataTransfer.types.includes("Files")) {
                   e.preventDefault();
-                  void submit();
+                  setDragging(true);
                 }
               }}
-            />
-          </form>
-          <div className="composer-tools">
-            <span className="routing-label">
-              <i className="signal active" /> auto route · model + effort per
-              agent
-            </span>
-            {activeRun ? (
-              <button
-                type="button"
-                className="send stop"
-                onClick={() => void desk.stop(last.id)}
+              onDragLeave={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget as Node | null))
+                  setDragging(false);
+              }}
+              onDrop={(e) => {
+                setDragging(false);
+                if (!e.dataTransfer.files.length) return;
+                e.preventDefault();
+                attach([...e.dataTransfer.files]);
+              }}
+            >
+              {error && <p role="alert">{error}</p>}
+              {files.length > 0 && (
+                <ul className="attach-list" aria-label="Files to send">
+                  {files.map((p) => (
+                    <PickedChip
+                      key={p.key}
+                      picked={p}
+                      disabled={busy}
+                      onRemove={() =>
+                        setFiles((old) => old.filter((o) => o.key !== p.key))
+                      }
+                    />
+                  ))}
+                </ul>
+              )}
+              {state.standbys
+                .filter((s) => s.runId === last?.id)
+                .map((s) => (
+                  <div key={s.id} className="chat-ask">
+                    <span>? {s.ask}</span>
+                    <button onClick={() => void desk.answer(s.id, "go")}>
+                      allow
+                    </button>
+                    <button onClick={() => void desk.answer(s.id, "no")}>
+                      decline
+                    </button>
+                  </div>
+                ))}
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void submit();
+                }}
               >
-                ■ stop
-              </button>
-            ) : (
-              <button
-                className="send"
-                disabled={busy || loading || !text.trim()}
-                onClick={() => void submit()}
-              >
-                {busy ? "routing…" : "send ⏎"}
-              </button>
+                <span className="caret" aria-hidden="true">
+                  &gt;
+                </span>
+                <textarea
+                  aria-label="Task"
+                  ref={field}
+                  rows={2}
+                  placeholder={
+                    active ? "reply to this chat…" : "describe a task…"
+                  }
+                  value={text}
+                  onChange={(e) => setText(e.target.value)}
+                  onPaste={(e) => {
+                    // A pasted screenshot arrives as a file, not as text; plain
+                    // text pastes fall through untouched.
+                    if (e.clipboardData.files.length) {
+                      e.preventDefault();
+                      attach([...e.clipboardData.files]);
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    if (
+                      e.key === "Enter" &&
+                      !e.shiftKey &&
+                      !e.nativeEvent.isComposing
+                    ) {
+                      e.preventDefault();
+                      void submit();
+                    }
+                  }}
+                />
+              </form>
+              <div className="composer-tools">
+                <input
+                  ref={picker}
+                  type="file"
+                  multiple
+                  hidden
+                  onChange={(e) => {
+                    attach([...(e.target.files ?? [])]);
+                    // Cleared so choosing the same file again fires onChange.
+                    e.target.value = "";
+                  }}
+                />
+                <button
+                  type="button"
+                  className="attach-button"
+                  aria-label="Attach files or images"
+                  title="Attach files or images (or drop / paste them)"
+                  disabled={busy}
+                  onClick={() => picker.current?.click()}
+                >
+                  + attach
+                </button>
+                <span className="routing-label">
+                  <i className="signal active" /> auto route · model + effort
+                  per agent
+                </span>
+                {activeRun ? (
+                  <button
+                    type="button"
+                    className="send stop"
+                    onClick={() => void desk.stop(last.id)}
+                  >
+                    ■ stop
+                  </button>
+                ) : (
+                  <button
+                    className="send"
+                    disabled={
+                      busy || loading || (!text.trim() && !files.length)
+                    }
+                    onClick={() => void submit()}
+                  >
+                    {busy
+                      ? files.some((f) => !f.id)
+                        ? "uploading…"
+                        : "routing…"
+                      : "send ⏎"}
+                  </button>
+                )}
+              </div>
+            </div>
+          </section>
+          <aside className="inspector" aria-label="Agent terminals">
+            <header>
+              <strong>agents</strong>
+              {focused?.chat?.reason && (
+                <span title={focused.chat.reason}>
+                  {focused.chat.coordinator
+                    ? "routed by " + seatLabel(focused.chat.coordinator)
+                    : focused.chat.reason}
+                </span>
+              )}
+              <small>{focused?.chat?.agents.length ?? 0}</small>
+            </header>
+            {elsewhere.length > 0 && (
+              <div className="elsewhere">
+                {elsewhere.map((r) => (
+                  <button key={r.id} onClick={() => open(r.chat!.id)}>
+                    <i className="signal active" />
+                    {r.status} · {r.chat!.title}
+                  </button>
+                ))}
+              </div>
             )}
-          </div>
-        </div>
-      </section>
-      <aside className="inspector" aria-label="Agent terminals">
-        <header>
-          <strong>agents</strong>
-          {focused?.chat?.reason && (
-            <span title={focused.chat.reason}>
-              {focused.chat.coordinator
-                ? "routed by " + seatLabel(focused.chat.coordinator)
-                : focused.chat.reason}
-            </span>
-          )}
-          <small>{focused?.chat?.agents.length ?? 0}</small>
-        </header>
-        {elsewhere.length > 0 && (
-          <div className="elsewhere">
-            {elsewhere.map((r) => (
-              <button key={r.id} onClick={() => open(r.chat!.id)}>
-                <i className="signal active" />
-                {r.status} · {r.chat!.title}
-              </button>
-            ))}
-          </div>
-        )}
-        <div className="inspector-scroll">
-          <Terminals run={focused} events={log} />
-        </div>
-      </aside>
+            <div className="inspector-scroll">
+              <Terminals run={focused} events={log} />
+            </div>
+          </aside>
+        </>
+      )}
       {memory && (
         <SharedMemory
           project={project.id}

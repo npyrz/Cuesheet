@@ -4,7 +4,11 @@ import {
   type HarnessUsage,
   type UsageWindow,
 } from "@cuesheet/core";
-import { describeUsage, describeWindow } from "./limits.js";
+import {
+  describeProviderNote,
+  describeUsage,
+  describeWindow,
+} from "./limits.js";
 
 const limits = parseConfig("", null).config.limits;
 
@@ -183,5 +187,58 @@ describe("describeUsage", () => {
     expect(rows.flatMap((r) => r.windows).every((w) => w.bar === null)).toBe(
       true,
     );
+  });
+});
+
+describe("describeProviderNote", () => {
+  const cc = (windows: UsageWindow[]): HarnessUsage[] => [
+    { harness: "claude-code", vendor: "anthropic", windows },
+  ];
+
+  it("keeps what Claude Code reported instead of saying nothing was", () => {
+    const note = describeProviderNote(
+      cc([
+        {
+          window: "five_hour",
+          state: "not-blocked",
+          resetsAt: at(108 * 60_000),
+        },
+      ]),
+      limits,
+      now,
+    );
+    expect(note.text).toBe(
+      "connected · five hour not blocked · resets in 1h 48m",
+    );
+    expect(note.title).toContain("Not blocked yet");
+  });
+
+  it("names a window with no reset clock without inventing one", () => {
+    expect(
+      describeProviderNote(
+        cc([{ window: "five_hour", state: "not-blocked" }]),
+        limits,
+        now,
+      ).text,
+    ).toBe("connected · five hour not blocked");
+  });
+
+  it("says plainly that nothing is known before the first run", () => {
+    // `usage()` is only what a run overheard, so the empty case is not 'the
+    // vendor reports nothing' and must not read like an error.
+    const empty = describeProviderNote(
+      cc([
+        {
+          window: "plan",
+          state: "unknown",
+          reason: "reports no plan windows.",
+        },
+      ]),
+      limits,
+      now,
+    );
+    expect(empty.text).toBe("connected · no limit data yet");
+    expect(empty.title).toContain("reports no plan windows.");
+    expect(describeProviderNote([], limits, now).text).toBe(empty.text);
   });
 });

@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import type {
   GpuPolicy,
+  HarnessUsage,
+  Limits,
   ModelFit,
   ModelTransfer,
   LocalHardware,
@@ -9,6 +11,7 @@ import { harnessSetup } from "@cuesheet/core/setup";
 import { request, fetchHardware } from "../api/client.js";
 import type { DeskApi } from "../store/useDesk.js";
 import { LimitsStrip } from "./LimitsStrip.js";
+import { describeProviderNote, describeUsage } from "../limits.js";
 
 type Library = {
   models: { name: string; size: number }[];
@@ -19,6 +22,16 @@ const body = (method: string, data: unknown) => ({
   method,
   body: JSON.stringify(data),
 });
+function ProviderNote({
+  usage,
+  limits,
+}: {
+  usage: HarnessUsage[];
+  limits: Limits | undefined;
+}) {
+  const note = describeProviderNote(usage, limits);
+  return <small title={note.title || undefined}>{note.text}</small>;
+}
 export function PlanUsage({ desk }: { desk: DeskApi }) {
   return (
     <section className="plan-usage">
@@ -38,10 +51,20 @@ export function PlanUsage({ desk }: { desk: DeskApi }) {
               <small>Checking provider…</small>
             ) : !probe.authed ? (
               <small>Disconnected</small>
-            ) : usage?.some((u) => u.windows.length) && desk.state.stations ? (
+            ) : usage?.length &&
+              desk.state.stations &&
+              // A row without a bar is a vendor *status* ("reports no plan
+              // windows"); in a 250px sidebar that sentence read as an
+              // error. Show bars when there are any, a short note otherwise.
+              describeUsage(usage, desk.state.stations.limits).some((v) =>
+                v.windows.some((w) => w.bar !== null),
+              ) ? (
               <LimitsStrip usage={usage} limits={desk.state.stations.limits} />
             ) : (
-              <small>Plan limits unavailable</small>
+              <ProviderNote
+                usage={usage ?? []}
+                limits={desk.state.stations?.limits}
+              />
             )}
           </div>
         );

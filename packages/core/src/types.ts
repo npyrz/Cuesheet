@@ -26,6 +26,72 @@ import type { Station } from "./config.js";
 export const ROLES = ["engineer", "reviewer", "worker", "caller"] as const;
 export type Role = (typeof ROLES)[number];
 
+// ── Source control (`/projects/:id/git/*`) ─────────────────────────────────
+
+export type GitFileKind =
+  "modified" | "added" | "deleted" | "renamed" | "untracked" | "conflicted";
+export interface GitChangedFile {
+  path: string;
+  /** The old path of a rename. */
+  from?: string;
+  kind: GitFileKind;
+  staged: boolean;
+}
+export interface GitStatus {
+  repo: true;
+  /** `null` when HEAD is detached. */
+  branch: string | null;
+  /** `null` on an unborn branch. */
+  head: string | null;
+  upstream: string | null;
+  ahead: number;
+  behind: number;
+  files: GitChangedFile[];
+  remote: string | null;
+  /** `https://github.com/owner/repo` when origin is on GitHub. */
+  web: string | null;
+  fetchedAt: string | null;
+}
+export interface GitCommit {
+  sha: string;
+  short: string;
+  author: string;
+  date: string;
+  subject: string;
+  refs: string[];
+}
+export interface GitBranch {
+  name: string;
+  remote: boolean;
+  upstream: string | null;
+  sha: string;
+  date: string;
+  current: boolean;
+}
+export interface GitCommitDetail {
+  sha: string;
+  author: string;
+  date: string;
+  message: string;
+  diff: string;
+}
+export interface GitPull {
+  number: number;
+  title: string;
+  state: "OPEN" | "CLOSED" | "MERGED";
+  isDraft: boolean;
+  headRefName: string;
+  baseRefName: string;
+  author: { login: string } | null;
+  updatedAt: string;
+  url: string;
+}
+export interface GitPulls {
+  available: boolean;
+  reason?: string;
+  pulls: GitPull[];
+}
+
 /** Reasoning effort levels, in the order they cost. */
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 export type Effort = (typeof EFFORTS)[number];
@@ -227,10 +293,29 @@ export interface ModelFit {
   score: number;
   tps: number;
 }
+/**
+ * A file the user attached to a chat turn.
+ *
+ * Carried on the turn rather than pasted into `prompt`: the prompt feeds the
+ * brief-size check, the chat title and the rendered conversation, and none of
+ * those should be reading a file path. `path` is absolute because the agents
+ * run in a Station workspace that is not always the project root.
+ */
+export interface ChatAttachment {
+  /** Names the upload directory; a UUID, so a client cannot spell a path. */
+  id: string;
+  name: string;
+  size: number;
+  /** Guessed from the extension. Informational; the agent reads the bytes. */
+  type: string;
+  path: string;
+}
+
 export interface ChatTurn {
   id: string;
   title: string;
   parent?: RunId;
+  attachments?: ChatAttachment[];
   agents: {
     station: Station;
     task?: string;

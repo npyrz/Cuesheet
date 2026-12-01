@@ -21,7 +21,8 @@ The current source is building toward `v0.5.0-beta`; it is not a beta release ye
 | Area | Current source |
 |---|---|
 | Daemon and Desk | Working: HTTP/WebSocket daemon, Electron app, React UI, queues, live streams, durable run records in a per-project SQLite store |
-| Chat workspace | Durable project chats, a coordinator that picks the lead, up to two read-only helpers, and each one's model and effort (Claude Code tiers and effort, Codex effort), streamed per-agent terminals, and shared project notes. Effort flags are unit-tested; a live run with each provider is still pending |
+| Chat workspace | Durable project chats, a coordinator that picks the lead, up to two read-only helpers, and each one's model and effort (Claude Code tiers and effort, Codex effort), streamed per-agent terminals, shared project notes, and file or image attachments. Effort flags are unit-tested; a live run with each provider is still pending |
+| Source control | A git view beside chat: changes with per-file diffs, history, branches, fetch/pull/push, publishing, GitHub pull requests through `gh`, and commit messages drafted by a local Ollama model. No force push or reset |
 | Local hardware | Windows CPU/RAM and NVIDIA GPU telemetry, device offload profiles, and llmfit model recommendations |
 | Harnesses | Claude Code and Codex run real work; Ollama is supported for the `worker` role, with a fixed context window, thinking off, and a no-false-claims system prompt |
 | Safety and review | Roles, path leashes, two-vendor Gates, Holds, and stop/recovery behavior work |
@@ -46,7 +47,8 @@ The left sidebar holds projects and durable conversations. The center shows the 
 - Windows can use a dedicated standalone Codex installation via `npm install --prefix "$env:LOCALAPPDATA/Cuesheet/tools" @openai/codex` in PowerShell. Set `CUESHEET_CODEX_BIN` to select a specific executable.
 - **Project settings** connects Claude Code and Codex using their browser sign-in. In **Ollama library**, install a tag, remove a model, or find coding models matched to this PC by [llmfit](https://github.com/AlexsJones/llmfit). Windows x64 fetches a checksum-verified copy on first use if llmfit is missing.
 - **Shared memory** edits the project's `CUESHEET.md`. Each agent receives these notes, approved Commons facts, and recent chat context. The complete conversation remains available after restart.
-- **Plan usage** shows subscription windows and reset information when providers report them. Claude Code can report a status without a percentage.
+- **Attachments:** **+ attach**, drag and drop, or paste a screenshot into the composer (up to 8 files, 25 MB each). Files are stored in the project under `.cuesheet/uploads/`, which ignores itself in Git, and each agent's brief lists their paths, so an agent has to read the file itself. Upload storage and validation are unit-tested, and none of it has been run in the app; whether each provider actually reads an attached image or PDF has not been run live, and local Ollama models have no file-reading tool. A seat whose `paths` leash excludes `.cuesheet/uploads/**`, or whose workspace is a subfolder of the project, may be unable to read them. Uploads are not deleted automatically.
+- **Plan usage** shows subscription windows and reset information when providers report them. Claude Code reports a status ("not blocked", with a reset time) from inside a run, never a percentage, so it shows no bar and has nothing to show until a run has happened since the daemon started.
 - **Device GPU profile** saves a mode for this PC. Balanced and performance estimate offload for each model using free NVIDIA VRAM, model size and layer count. Auto uses Ollama placement, CPU requests zero layers, and Custom accepts a layer count. Utilization varies during inference.
 
 ## Why Cuesheet

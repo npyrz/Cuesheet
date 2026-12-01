@@ -200,6 +200,13 @@ export async function chatHistory(store: RunStore, parent: string) {
     turns.unshift(
       "User: " +
         run.prompt.slice(0, 1500) +
+        // A follow-up often says "that screenshot"; without the path the
+        // agent cannot find it again.
+        (run.chat.attachments?.length
+          ? "\n[Attached: " +
+            run.chat.attachments.map((a) => a.path).join(", ") +
+            "]"
+          : "") +
         "\nAssistant: " +
         (run.result?.answer ?? run.error ?? run.status).slice(-3000),
     );

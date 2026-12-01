@@ -7,6 +7,7 @@
  * a wire shape is a compile error in the Desk rather than a runtime surprise.
  */
 import type {
+  ChatAttachment,
   Confinement,
   Fact,
   HarnessProbe,
@@ -312,12 +313,30 @@ export const sendChat = (
     team?: boolean;
     model?: string;
     gpuLayers?: number;
+    /** Ids from {@link uploadFile}; the daemon resolves them to paths. */
+    attachments?: string[];
   },
 ) =>
   request<Run>(scope(project) + "/chat-turns", {
     method: "POST",
     body: JSON.stringify(options),
   });
+
+/**
+ * One file's raw bytes, not multipart or base64: the daemon reads
+ * `application/octet-stream` for this route only. `headers` replaces the
+ * JSON default in `request` rather than merging with it, which is what
+ * makes this the one call that does not send a JSON content type.
+ */
+export const uploadFile = (project: string, file: File) =>
+  request<Omit<ChatAttachment, "path">>(
+    scope(project) + "/uploads?name=" + encodeURIComponent(file.name),
+    {
+      method: "POST",
+      headers: { "content-type": "application/octet-stream" },
+      body: file,
+    },
+  );
 
 export async function stopRun(projectId: string, runId: RunId): Promise<void> {
   await request(`${scope(projectId)}/runs/${encodeURIComponent(runId)}/stop`, {

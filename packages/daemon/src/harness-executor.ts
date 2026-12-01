@@ -64,6 +64,7 @@ import {
   type StationCost,
   type Verdict,
 } from "@cuesheet/core";
+import type { ChatAttachment } from "@cuesheet/core";
 import type { ExecutionContext, RunExecutor } from "./executor.js";
 import { ZERO_COST } from "./executor.js";
 import { renderProjection } from "./projections.js";
@@ -524,6 +525,7 @@ export function createHarnessExecutor(
                 chat.coordinator
                   ? "Complete the task in the workspace. Helpers are read-only and cannot implement changes. Treat their reports as suggestions. Return a concise final report of the actual work, verification and any incomplete steps."
                   : "",
+                attachmentNote(chat.attachments),
                 "Current user request:\n" + ctx.run.prompt,
               ]
                 .filter(Boolean)
@@ -1091,6 +1093,25 @@ function gateInput(
 ): { diff?: DiffStat; changes?: { files: PatchFile[]; env: HostEnv } } {
   if (diff === undefined) return {};
   return { diff: diff.stat, changes: { files: splitPatch(diff.patch), env } };
+}
+
+/**
+ * The attached files, as paths the agent can read.
+ *
+ * Paths and not contents: the CLIs read files with their own tools (Claude
+ * Code views an image through `Read`), and inlining bytes would push a binary
+ * through the brief budget. Said plainly that these are the user's own files,
+ * because without that an agent may treat an unfamiliar path as something it
+ * should go looking for rather than something it was handed.
+ */
+function attachmentNote(files: readonly ChatAttachment[] | undefined): string {
+  if (!files?.length) return "";
+  return [
+    "The user attached these files to this request. Read them from disk as needed:",
+    ...files.map(
+      (f) => `- ${f.path} (${f.name}, ${f.type}, ${formatBytes(f.size)})`,
+    ),
+  ].join("\n");
 }
 
 function overBudget(

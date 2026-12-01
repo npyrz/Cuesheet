@@ -23,6 +23,7 @@ import {
 import { isRunId } from "./ids.js";
 import { readChatMemory, saveChatMemory } from "./chat-memory.js";
 import { readHardware } from "./hardware.js";
+import { MAX_ATTACHMENTS, resolveAttachments } from "./uploads.js";
 
 export function registerChatRoutes(
   app: FastifyInstance,
@@ -107,11 +108,24 @@ export function registerChatRoutes(
   app.post("/projects/:id/chat-turns", async (req, reply) => {
     const rt = await runtimeFor(req, reply);
     if (!rt) return reply;
-    const { prompt, parent, model, team, gpuLayers } = (req.body ??
-      {}) as Record<string, unknown>;
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const { parent, model, team, gpuLayers, attachments } = body;
+    const validIds =
+      attachments === undefined ||
+      (Array.isArray(attachments) &&
+        attachments.length <= MAX_ATTACHMENTS &&
+        attachments.every((a) => typeof a === "string"));
+    const ids = validIds && attachments ? (attachments as string[]) : [];
+    const typed =
+      typeof body["prompt"] === "string" ? body["prompt"].trim() : null;
+    // A turn that is only files is fine; one that is nothing is not. The
+    // stand-in sentence keeps the chat title and the coordinator's input
+    // readable instead of empty.
+    const standIn = ids.length ? "Please look at the attached file(s)." : "";
+    const prompt = typed === null ? "" : typed || standIn;
     if (
-      typeof prompt !== "string" ||
-      !prompt.trim() ||
+      !validIds ||
+      !prompt ||
       (parent !== undefined && !isRunId(parent)) ||
       (model !== undefined && typeof model !== "string") ||
       (team !== undefined && typeof team !== "boolean") ||
@@ -123,7 +137,9 @@ export function registerChatRoutes(
     )
       return reply.code(400).send({
         error:
-          "Invalid chat request. GPU layers must be an integer from 0 to 1024.",
+          "Invalid chat request. GPU layers must be an integer from 0 to 1024, and a turn takes at most " +
+          String(MAX_ATTACHMENTS) +
+          " attachments.",
       });
     const limits = rt.config().config.limits;
     const brief = checkBrief(
@@ -132,6 +148,9 @@ export function registerChatRoutes(
     );
     if (brief.refused) return reply.code(413).send({ error: brief.refused });
     try {
+      // Before the turn is registered: a vanished upload must fail the request,
+      // not leave a half-started turn holding the chat's `submitting` slot.
+      const files = await resolveAttachments(rt.project.root, ids);
       const run = await startChatTurn(
         rt.store,
         parent,
@@ -166,7 +185,15 @@ export function registerChatRoutes(
             : [];
           const plan: ChatPlan = ask
             ? await chooseTeam(
-                prompt,
+                // Names and types only, so an image question is not routed to
+                // a seat that cannot look at one. Not given to `planChat`,
+                // whose keyword classifier would read a file name as a task.
+                prompt +
+                  (files.length
+                    ? "\n\n[Attached: " +
+                      files.map((f) => `${f.name} (${f.type})`).join(", ") +
+                      "]"
+                    : ""),
                 coordinatorContext.filter(Boolean).join("\n\n"),
                 seats.filter((s) => !capped.includes(s.harness)),
                 ask,
@@ -193,6 +220,7 @@ export function registerChatRoutes(
             chat: {
               ...identity,
               ...plan,
+              ...(files.length > 0 && { attachments: files }),
               modelLayers,
               ...(gpuLayers !== undefined && { gpuLayers }),
             },

@@ -666,6 +666,26 @@ the browser Desk's normal surface through the Vite proxy.
 | `GET` | `/api/projects/:id/ledger?since=...&until=...` | Read project spend aggregates. |
 | `GET` | `/api/projects/:id/context` | Estimate what always-loaded context costs per run, per file and Station. See [What your context already costs](#what-your-context-already-costs). |
 | `WS` | `/api/projects/:id/ws` | Replay buffered project events, then stream live events. |
+| `GET` | `/api/projects/:id/git/status` | Branch, upstream, ahead/behind, changed files, origin and last fetch time. |
+| `GET` | `/api/projects/:id/git/log?skip=0&limit=60` | Commit history of `HEAD`. |
+| `GET` | `/api/projects/:id/git/branches` | Local and remote branches, newest first. |
+| `GET` | `/api/projects/:id/git/diff?path=...` | Diff of one changed file against `HEAD`; untracked files included. |
+| `GET` | `/api/projects/:id/git/commits/:sha` | One commit's message, stat and patch. |
+| `GET` | `/api/projects/:id/git/pulls` | Pull requests via the GitHub CLI; `{ "available": false, "reason": ... }` without `gh`. |
+| `POST` | `/api/projects/:id/git/fetch` | `git fetch --all --prune`. |
+| `POST` | `/api/projects/:id/git/pull` | Fast-forward-only pull; a diverged branch is refused, never merged. |
+| `POST` | `/api/projects/:id/git/push` | Push, or publish with `--set-upstream origin` the first time. Never forced. |
+| `POST` | `/api/projects/:id/git/switch` | `{ "branch": "..." }` switches (tracking a remote branch locally); add `"create": true` for a new one. |
+| `POST` | `/api/projects/:id/git/commit` | `{ "summary", "description", "paths": [...] }` commits exactly those changed files. |
+| `POST` | `/api/projects/:id/git/message` | `{ "paths": [...] }` drafts a summary and description with a local Ollama model. |
+| `POST` | `/api/projects/:id/uploads?name=...` | Body is one file's raw bytes (`application/octet-stream`, 25 MB max). Answers `201 { id, name, size, type }`; the path is never returned. |
+| `POST` | `/api/projects/:id/chat-turns` | `{ "prompt", "parent"?, "attachments"?: [id, ...] }`. At most 8 ids from `uploads`; the daemon resolves them to files under `.cuesheet/uploads/` and lists their paths in each agent's brief. A turn may be attachments only. |
+
+Git writes only touch paths `git status` reported, run one at a time per
+repository, and use `--literal-pathspecs`. There is no force push, reset,
+rebase or branch delete. The commit-message model is a pulled coder model if
+there is one, otherwise the largest model under 10 GB; its draft is a suggestion
+the UI labels for review.
 
 Example:
 

@@ -2,7 +2,7 @@
  * Plain CSS with custom properties. No framework, on purpose: the plan says
  * pick one and stop thinking about it, and a build with zero UI dependencies
  * is one less thing between here and a packaged app. (The one dependency is
- * the bundled JetBrains Mono font, which is data, not a framework.)
+ * the bundled Geist and Geist Mono fonts, which are data, not a framework.)
  *
  * **Dark only, since the terminal-style workspace.** The history below
  * describes the two-theme design this file used to carry; the ramps still
@@ -42,28 +42,28 @@
   --n-0: #ffffff;
   --n-1: #f6f7f9;
   --n-2: #f0f2f5;
-  --n-3: #e6e9ee;
+  --n-3: #dde6f3;
   --n-4: #d9dee5;
-  --n-5: #b3bcc7;
-  --n-6: #8b95a3;
-  --n-7: #5d6875;
-  /* The dark end is warm-neutral, close to a terminal's own background,
-     rather than blue-grey: the Desk sits beside CLI agents all day and
-     should read as one more of them. */
-  --n-8: #2a2826;
-  --n-9: #1c1b1a;
-  --n-10: #141413;
-  --n-11: #100f0f;
-  --n-12: #0b0b0a;
+  --n-5: #aebbd0;
+  --n-6: #8394ad;
+  --n-7: #56667e;
+  /* The dark end is a deep navy rather than neutral grey: the workspace is
+     a wall of terminals, and a cool ground keeps the blue accent and the
+     green/red diff colours readable without glare over a long session. */
+  --n-8: #1d2a3d;
+  --n-9: #131d2c;
+  --n-10: #0e1622;
+  --n-11: #0a111b;
+  --n-12: #070c14;
 
   /* Each hue has a light step for dark backgrounds and a dark step for light
      ones. Two steps rather than a full ramp because two is what is used —
      a ramp nobody walks is a ramp that goes stale. */
-  --clay-4: #d97757;
-  --clay-7: #b0502f;
-  --blue-4: #6ea8fe;
+  --blue-4: #4f9dff;
   --blue-7: #1d4ed8;
-  --green-4: #86d993;
+  --cyan-4: #5fd4f4;
+  --cyan-7: #0e7490;
+  --green-4: #5fe0a0;
   --green-7: #15803d;
   --amber-4: #fbbf24;
   --amber-7: #a16207;
@@ -100,10 +100,16 @@
   --tracking-caps: 0.16em;
   --tracking-wide: 0.06em;
 
-  /* Bundled (see `main.tsx`), so the Desk looks the same on a Windows box
-     without Cascadia as on a Mac. The rest is the fallback while it loads. */
+  /* Both bundled (see `main.tsx`), so the Desk looks the same on a Windows
+     box as on a Mac. Two roles: `--sans` for reading — chat, settings,
+     labels — and `--mono` for anything a machine wrote: terminals, diffs,
+     code, hashes. One monospace face for everything read as a terminal
+     costume and was harder to scan. The rest is the fallback while loading. */
+  --sans:
+    "Geist Variable", "Geist", "Segoe UI Variable Text", "Segoe UI", system-ui,
+    sans-serif;
   --mono:
-    "JetBrains Mono Variable", "JetBrains Mono", "Cascadia Mono", ui-monospace,
+    "Geist Mono Variable", "Geist Mono", "Cascadia Mono", ui-monospace,
     SFMono-Regular, Menlo, Consolas, monospace;
 
   /* ── Edges and depth ───────────────────────────────────────────────── */
@@ -135,9 +141,9 @@
   --text: var(--n-3);
   --muted: var(--n-6);
   --dim: var(--n-7);
-  --accent: var(--clay-4);
+  --accent: var(--blue-4);
   --on-accent: var(--n-12);
-  --info: var(--blue-4);
+  --info: var(--cyan-4);
   --ok: var(--green-4);
   --warn: var(--amber-4);
   --bad: var(--red-4);
@@ -155,7 +161,7 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font: var(--text-md) / var(--leading) var(--mono);
+  font: var(--text-md) / var(--leading) var(--sans);
   -webkit-font-smoothing: antialiased;
 }
 

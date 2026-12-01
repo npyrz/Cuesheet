@@ -77,6 +77,59 @@ export function describeUsage(
   );
 }
 
+/**
+ * The one line under a provider in the sidebar when nothing has a bar.
+ *
+ * This is the common case for Claude Code, not an error: its CLI reports a
+ * *status* (`allowed`) and a reset time from inside a run, never a percentage,
+ * so no honest bar exists. What the vendor did say is kept — which window, that
+ * it is not blocked, when it resets — instead of collapsing to "not reported".
+ * The empty case is worded differently because it means something different:
+ * `usage()` is only what a run overheard, so before the first run since the
+ * daemon started there is genuinely nothing to show.
+ *
+ * `title` carries the long form (staleness, the vendor's own reason) for the
+ * hover that a 250px sidebar has no room for.
+ */
+export function describeProviderNote(
+  usage: readonly HarnessUsage[],
+  /** Absent before the first `/stations` answer, when there is no title to build. */
+  limits: Limits | undefined,
+  now: () => number = Date.now,
+): { text: string; title: string } {
+  const windows = usage.flatMap((u) => u.windows);
+  const title = limits
+    ? windows
+        .map(
+          (w) => `${label(w.window)}: ${describeWindow(w, limits, now).note}`,
+        )
+        .join("\n")
+    : "";
+  const clear = windows.filter((w) => w.state === "not-blocked");
+  if (clear.length === 0)
+    return {
+      text: "connected · no limit data yet",
+      title,
+    };
+  return {
+    text:
+      "connected · " +
+      clear
+        .map((w) => {
+          // "Resets in 1h 48m." read inline as "resets in 1h 48m".
+          const reset = resetNote(w, now).replace(/\.$/, "");
+          const lower = reset.charAt(0).toLowerCase() + reset.slice(1);
+          const head = `${label(w.window)} not blocked`;
+          return lower ? `${head} · ${lower}` : head;
+        })
+        .join(" · "),
+    title,
+  };
+}
+
+/** `five_hour` reads as `five hour`; the vendor's own word, minus the snake. */
+const label = (window: string) => window.replace(/_/g, " ");
+
 export function describeWindow(
   window: UsageWindow,
   limits: Limits,
