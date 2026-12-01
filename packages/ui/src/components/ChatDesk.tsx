@@ -1,24 +1,15 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type {
-  ListedProject,
-  LocalHardware,
-  Run,
-  RunEvent,
-  Station,
-} from "@cuesheet/core";
+import type { ListedProject, Run, RunEvent } from "@cuesheet/core";
 import { isTerminalStatus } from "@cuesheet/core/types";
 import {
   fetchChats,
   fetchChatTurns,
-  fetchChatModels,
-  fetchHardware,
-  fetchLedger,
   sendChat,
   type ChatHead,
 } from "../api/client.js";
 import type { DeskApi } from "../store/useDesk.js";
 import { SharedMemory } from "./SharedMemory.js";
-import { LimitsStrip } from "./LimitsStrip.js";
+import { PlanUsage } from "./ProviderSettings.js";
 import "../chat.css";
 
 const label = (id: string) =>
@@ -33,86 +24,6 @@ const issue = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const emptyEvents: RunEvent[] = [];
 const time = (s: string) =>
   new Date(s).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-
-function Hardware({
-  layers,
-  setLayers,
-}: {
-  layers: string;
-  setLayers: (v: string) => void;
-}) {
-  const [info, setInfo] = useState<LocalHardware | null>(null);
-  const [error, setError] = useState("");
-  useEffect(() => {
-    let live = true;
-    let timer: ReturnType<typeof setTimeout>;
-    async function poll() {
-      try {
-        const result = await fetchHardware();
-        if (live) {
-          setInfo(result);
-          setError("");
-        }
-      } catch (e) {
-        if (live) setError(issue(e));
-      } finally {
-        if (live) timer = setTimeout(() => void poll(), 10000);
-      }
-    }
-    void poll();
-    return () => {
-      live = false;
-      clearTimeout(timer);
-    };
-  }, []);
-  return (
-    <section className="machine">
-      <h3>Ollama hardware</h3>
-      {info ? (
-        <>
-          <p>{info.cpu}</p>
-          <small>
-            {info.threads} threads · {(info.freeBytes / 2 ** 30).toFixed(1)} /{" "}
-            {(info.totalBytes / 2 ** 30).toFixed(1)} GiB RAM free
-          </small>
-          {info.gpus.map((g, i) => (
-            <div key={i}>
-              <strong>{g.name}</strong>
-              <small>
-                {g.usedMiB ?? "?"} / {g.totalMiB} MiB VRAM ·{" "}
-                {g.utilization ?? "?"}% GPU
-              </small>
-            </div>
-          ))}
-          {!info.gpus.length && <small>NVIDIA telemetry unavailable</small>}
-          {!info.local && (
-            <small>
-              These readings are for this PC. Ollama uses a remote host.
-            </small>
-          )}
-        </>
-      ) : (
-        <small>{error || "Reading PC specifications…"}</small>
-      )}
-      <label>
-        GPU layers{" "}
-        <input
-          type="number"
-          min="0"
-          max="1024"
-          step="1"
-          placeholder="Auto"
-          value={layers}
-          onChange={(e) => setLayers(e.target.value)}
-        />
-      </label>
-      <small>
-        Blank uses Ollama’s default. Zero uses CPU. Positive values request that
-        many layers on GPU.
-      </small>
-    </section>
-  );
-}
 
 function eventLine(e: RunEvent): string {
   switch (e.t) {
@@ -147,7 +58,7 @@ function eventLine(e: RunEvent): string {
             JSON.stringify(e.input)?.slice(0, 1600) +
             "\n";
     case "cost":
-      return "\n↑ " + e.tokensIn + "  ↓ " + e.tokensOut + " tokens\n";
+      return "";
     case "verdict":
       return "\n" + e.verdict.decision + "\n";
     default:
@@ -185,7 +96,7 @@ const Terminals = memo(function Terminals({
     );
   return (
     <>
-      {run.chat.agents.map(({ station, assignment }) => {
+      {run.chat.agents.map(({ station, assignment, task }) => {
         const lines = groups.get(station.id) ?? emptyEvents;
         const ended = lines.some(
           (e) => e.t === "tool" && e.name === "agent.finished",
@@ -204,6 +115,7 @@ const Terminals = memo(function Terminals({
               <b>{assignment}</b>
               <span>{station.model ?? label(station.harness)}</span>
             </summary>
+            {task && <p className="terminal-task">{task}</p>}
             <pre
               tabIndex={0}
               aria-label={assignment + " terminal"}
@@ -230,28 +142,16 @@ interface Props {
   project: ListedProject;
   onSettings: () => void;
   onMemory: () => void;
-  onAdd: () => void;
 }
-export function ChatDesk({
-  desk,
-  project,
-  onSettings,
-  onMemory,
-  onAdd,
-}: Props) {
+export function ChatDesk({ desk, project, onSettings, onMemory }: Props) {
   const [heads, setHeads] = useState<ChatHead[]>([]);
   const [active, setActive] = useState<string | null>(null);
   const [turns, setTurns] = useState<Run[]>([]);
   const [before, setBefore] = useState<string | null>(null);
   const loadedOlder = useRef(false);
   const [focus, setFocus] = useState<string | null>(null);
-  const [models, setModels] = useState<Station[]>([]);
-  const [model, setModel] = useState("");
   const [text, setText] = useState("");
-  const [team, setTeam] = useState(true);
-  const [layers, setLayers] = useState("");
   const [memory, setMemory] = useState(false);
-  const [hardware, setHardware] = useState<boolean | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -259,7 +159,6 @@ export function ChatDesk({
   const field = useRef<HTMLTextAreaElement>(null);
   const bottom = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
-  const [totals, setTotals] = useState<Record<string, number> | null>(null);
   const state = desk.state;
   const recent = state.runs[0];
   const recentId = recent?.id;
@@ -277,37 +176,6 @@ export function ChatDesk({
       live = false;
     };
   }, [project.id, recentId, finished, state.connection]);
-  useEffect(() => {
-    let live = true;
-    void fetchLedger(project.id)
-      .then((v) => {
-        if (live)
-          setTotals(
-            Object.fromEntries(
-              v.byVendor.map((x) => [x.key, x.tokensIn + x.tokensOut]),
-            ),
-          );
-      })
-      .catch(() => {
-        if (live) setTotals(null);
-      });
-    return () => {
-      live = false;
-    };
-  }, [project.id, finished]);
-  useEffect(() => {
-    let live = true;
-    void fetchChatModels(project.id)
-      .then((v) => {
-        if (live) setModels(v);
-      })
-      .catch((e) => {
-        if (live) setError(issue(e));
-      });
-    return () => {
-      live = false;
-    };
-  }, [project.id, state.stations]);
   useEffect(
     () => () => {
       epoch.current++;
@@ -353,10 +221,6 @@ export function ChatDesk({
   const last = shown.at(-1);
   const focused = shown.find((r) => r.id === focus) ?? last;
   const log = focused ? (state.events[focused.id] ?? emptyEvents) : emptyEvents;
-  const showHardware =
-    hardware ??
-    (focused?.chat?.agents.some((a) => a.station.harness === "ollama") ||
-      models.find((m) => m.id === model)?.harness === "ollama");
   const activeRun = last && !isTerminalStatus(last.status);
   useEffect(() => {
     if (focused?.id) void select(focused.id);
@@ -380,24 +244,13 @@ export function ChatDesk({
   }, []);
   const submit = async () => {
     if (busy || loading || activeRun || !text.trim()) return;
-    const count = layers === "" ? undefined : Number(layers);
-    if (
-      count !== undefined &&
-      (!Number.isInteger(count) || count < 0 || count > 1024)
-    ) {
-      setError("Choose a whole GPU layer count from 0 to 1024.");
-      return;
-    }
     const token = epoch.current;
     setBusy(true);
     setError("");
     try {
       const run = await sendChat(project.id, {
         prompt: text.trim(),
-        team,
-        ...(model && { model }),
         ...(last && { parent: last.id }),
-        ...(count !== undefined && { gpuLayers: count }),
       });
       if (epoch.current !== token || !run.chat) return;
       const head = { id: run.chat.id, title: run.chat.title, latest: run.id };
@@ -478,8 +331,18 @@ export function ChatDesk({
           {!heads.length && <small>No chats yet</small>}
         </div>
         <footer>
+          <PlanUsage desk={desk} />
           <button onClick={() => setMemory(true)}>Shared memory</button>
           <button onClick={onSettings}>Project settings</button>
+          {state.stations?.harnesses
+            .filter(
+              (p) => ["codex", "claude-code"].includes(p.harness) && !p.authed,
+            )
+            .map((p) => (
+              <button key={p.harness} onClick={onSettings}>
+                Connect {label(p.harness)}
+              </button>
+            ))}
           <div>
             <i
               className={
@@ -527,18 +390,6 @@ export function ChatDesk({
               )}
               {loading && <small>Loading conversation…</small>}
               {shown.map((r) => {
-                const lead = r.chat?.agents.find(
-                  (a) => a.assignment === "lead",
-                )?.station;
-                const streamed =
-                  !r.result?.answer && r.id === focused?.id
-                    ? log
-                        .filter(
-                          (e) => e.t === "text" && e.stationId === lead?.id,
-                        )
-                        .map((e) => (e.t === "text" ? e.chunk : ""))
-                        .join("")
-                    : "";
                 return (
                   <article className="chat-turn" key={r.id}>
                     <div className="bubble">
@@ -548,13 +399,14 @@ export function ChatDesk({
                     <div className="response">
                       <div>
                         <i className="signal" />
-                        <b>{lead?.model ?? label(lead?.harness ?? "Agent")}</b>
+                        <b>Cuesheet router</b>
                         <small>{r.status}</small>
                       </div>
                       <p>
                         {r.result?.answer ||
-                          streamed ||
-                          (isTerminalStatus(r.status) ? "" : "Working…")}
+                          (isTerminalStatus(r.status)
+                            ? ""
+                            : "Agents are working. Follow their terminals for live output.")}
                       </p>
                       {(r.error || r.result?.error) && (
                         <p role="alert">{r.error ?? r.result?.error}</p>
@@ -610,26 +462,9 @@ export function ChatDesk({
               }}
             />
             <div className="composer-tools">
-              <select
-                aria-label="Lead model"
-                value={model}
-                onChange={(e) => setModel(e.target.value)}
-              >
-                <option value="">Auto route</option>
-                {models.map((m) => (
-                  <option value={m.id} key={m.id}>
-                    {label(m.harness)} · {m.model ?? m.id}
-                  </option>
-                ))}
-              </select>
-              <label>
-                <input
-                  type="checkbox"
-                  checked={team}
-                  onChange={(e) => setTeam(e.target.checked)}
-                />{" "}
-                Subagents
-              </label>
+              <span className="routing-label">
+                <i className="signal active" /> Auto route
+              </span>
               {activeRun ? (
                 <button
                   type="button"
@@ -644,7 +479,7 @@ export function ChatDesk({
                   disabled={busy || loading || !text.trim()}
                   type="submit"
                 >
-                  {busy ? "Sending…" : "Send ↑"}
+                  {busy ? "Routing…" : "Send ↑"}
                 </button>
               )}
             </div>
@@ -678,61 +513,16 @@ export function ChatDesk({
             </p>
           )}
           <Terminals run={focused} events={log} />
-          <section className="meter-panel">
-            <h3>Provider usage</h3>
-            {[
-              ["anthropic", "Claude Code"],
-              ["openai", "Codex"],
-            ].map(([vendor, name]) => (
-              <div key={vendor}>
-                <strong>{name}</strong>
-                <small>
-                  {totals && vendor
-                    ? (totals[vendor] ?? 0).toLocaleString() + " project tokens"
-                    : "Loading…"}
-                </small>
-                {state.stations && (
-                  <LimitsStrip
-                    limits={state.stations.limits}
-                    usage={
-                      state.usage?.filter((u) => u.vendor === vendor) ?? null
-                    }
-                  />
-                )}
-              </div>
-            ))}
-          </section>
-          <section className="model-panel">
-            <h3>
-              Models <button onClick={onAdd}>Configure</button>
-            </h3>
-            {models.map((m) => (
-              <div key={m.id}>
-                <i className="signal active" />
-                {m.model ?? label(m.harness)}
-              </div>
-            ))}
-            {!models.length && (
-              <small>
-                No ready models. Check provider setup in project settings.
-              </small>
-            )}
-          </section>
-          <button
-            className="hardware-toggle"
-            aria-expanded={showHardware}
-            onClick={() => setHardware(!showHardware)}
-          >
-            Ollama GPU settings {showHardware ? "−" : "+"}
-          </button>
-          {showHardware && <Hardware layers={layers} setLayers={setLayers} />}
         </div>
       </aside>
       {memory && (
         <SharedMemory
           project={project.id}
           close={() => setMemory(false)}
-          inbox={onMemory}
+          inbox={() => {
+            setMemory(false);
+            onMemory();
+          }}
         />
       )}
     </main>

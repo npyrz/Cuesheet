@@ -72,7 +72,12 @@ function UsageRow({ row }: { row: WindowRow }): React.JSX.Element {
           />
         </span>
       )}
-      <span className="limits-value">{row.value}</span>
+      <span className="limits-value">
+        {row.bar === null ? row.value : row.value + " used"}
+      </span>
+      {row.bar !== null && row.note && (
+        <small className="limit-reset">{row.note}</small>
+      )}
     </div>
   );
 }

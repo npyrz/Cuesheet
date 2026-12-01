@@ -32,9 +32,10 @@ Commands:
   projects                         List registered projects
   project add [path]               Register a project (default: current directory)
   context [--project ID] [--runs N] Estimate context; --runs N adds cuesheet details
-  stations [--project ID]          List Stations and cuesheets
-  run [--project ID] [--cuesheet NAME] <prompt...>
-                                   Queue a run and print its id
+  models [--project ID]            List ready models for chat
+  stations [--project ID]          List configured Stations and named workflows
+  run [--project ID] <prompt...>
+                                   Start an auto-routed chat
   runs [--project ID]              List recent runs
   show <run-id> [--project ID]     Show a run record
   stop <run-id> [--project ID]     Stop a queued or active run
@@ -71,6 +72,7 @@ export async function runCli(
         "updates",
         "projects",
         "answer",
+        "models",
         "stations",
         "run",
         "runs",
@@ -197,6 +199,21 @@ export async function runCli(
       for (const note of audit.notes) write(note);
       return 0;
     }
+    if (command === "models") {
+      noPositionals(parsed);
+      const models = await request<
+        { id: string; harness: string; role: string; model?: string }[]
+      >(api, scope + "/chat-models", fetcher);
+      for (const model of models)
+        write(
+          [model.id, model.harness, model.role, model.model]
+            .filter(Boolean)
+            .join("\t"),
+        );
+      if (!models.length)
+        write("No ready models. Check provider setup in project settings.");
+      return 0;
+    }
     if (command === "stations") {
       noPositionals(parsed);
       const view = await request<{
@@ -239,26 +256,20 @@ export async function runCli(
     if (command === "run") {
       const prompt = parsed.positionals.join(" ").trim();
       if (prompt === "") {
-        throw new CliError("Usage: cuesheet run [--cuesheet NAME] <prompt...>");
+        throw new CliError("Usage: cuesheet run <prompt...>");
       }
-      const { runId, brief } = await request<{
-        runId: string;
-        brief?: { estimatedTokens: number };
-      }>(api, `${scope}/runs`, fetcher, {
+      if (parsed.cuesheet !== undefined)
+        throw new CliError(
+          "Chats route automatically. Run cuesheet run with your prompt.",
+        );
+      const run = await request<Run>(api, scope + "/chat-turns", fetcher, {
         method: "POST",
-        body: JSON.stringify({
-          prompt,
-          ...(parsed.cuesheet !== undefined && { cuesheet: parsed.cuesheet }),
-        }),
+        body: JSON.stringify({ prompt }),
       });
-      // "Estimated" in the words, every time: the daemon counts bytes and
-      // divides, and a number printed bare would read as a vendor's count.
-      const size =
-        brief === undefined
-          ? ""
-          : ` Prompt is about ${brief.estimatedTokens.toLocaleString("en-US")} tokens (estimated).`;
-      write(`Queued ${runId} in ${project.name}.${size}`);
-      write(`Inspect it with: cuesheet show ${runId} --project ${project.id}`);
+      write("Queued " + run.id + " in " + project.name + ".");
+      write(
+        "Inspect it with: cuesheet show " + run.id + " --project " + project.id,
+      );
       return 0;
     }
     if (command === "runs") {

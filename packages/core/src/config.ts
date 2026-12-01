@@ -304,7 +304,8 @@ export const DEFERRED_TABLES: Readonly<Record<string, string>> = {
   caller: "The Caller is M6, post-1.0.",
   oncall: "On-Call is M7, post-1.0.",
   trigger: "Triggers arrive with On-Call (M7).",
-  remote: "Phone pairing and tailnet serving are M3.",
+  remote:
+    "Remote serving is unsupported. The Windows harness uses a local daemon.",
 };
 
 export interface ConfigWarning {

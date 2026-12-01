@@ -108,53 +108,8 @@ export function describeSurface(
   };
 }
 
-/**
- * The copy for every surface in the app, in one place.
- *
- * Together rather than beside each component on purpose. These sentences are
- * the app's voice at the moments it has least to say, and the way they drift
- * is one screen at a time — "Nothing yet." here, "No runs yet." there, a bare
- * "—" somewhere else. Reading them as a list is how that gets caught.
- *
- * Every `failed` line names the thing that is missing rather than the verb
- * that failed, because "could not fetch" describes our afternoon and the
- * reader wants to know what they are now without.
- */
-export const COPY = {
-  stations: {
-    loading: "Reading this project’s configuration…",
-    empty: "No Stations yet — nobody is on this project.",
-    emptyDetail: "Nothing here requires you to open the TOML.",
-    action: "Add a Station",
-    failed: "This project’s configuration could not be read.",
-  },
-  runs: {
-    loading: "Reading this project’s runs…",
-    empty: "No runs yet.",
-    emptyDetail: "Press the key hint in the top bar, type a prompt, and go.",
-    failed: "This project’s runs could not be read.",
-  },
-  events: {
-    loading: "Reading this run’s log…",
-    empty: "Nothing on the wire yet.",
-    emptyDetail: "The harness has started and has not said anything so far.",
-    failed: "This run’s log could not be read.",
-  },
-  ledger: {
-    loading: "Reading run records…",
-    empty: "Nothing spent yet.",
-    emptyDetail: "A run has to finish before it can cost anything.",
-    failed: "The ledger could not be read.",
-  },
-  projects: {
-    loading: "Looking for your projects…",
-    empty: "No projects yet.",
-    failed: "The daemon could not be reached.",
-  },
-  harnesses: {
-    loading: "Probing harnesses…",
-    empty: "No harnesses are registered.",
-    emptyDetail: "This is a build problem rather than a setup one.",
-    failed: "The harnesses could not be probed.",
-  },
-} as const satisfies Record<string, SurfaceCopy>;
+export const providerCopy: SurfaceCopy = {
+  loading: "Checking providers…",
+  empty: "No providers registered.",
+  failed: "Could not check providers.",
+};

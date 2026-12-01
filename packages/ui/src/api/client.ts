@@ -7,18 +7,14 @@
  * a wire shape is a compile error in the Desk rather than a runtime surprise.
  */
 import type {
-  ContextLoadAudit,
   Confinement,
-  ContextAudit,
   Fact,
   HarnessProbe,
   HarnessUsage,
-  Ledger,
   Limits,
   ListedProject,
   LocalHardware,
   Project,
-  Role,
   Run,
   RunEvent,
   RunId,
@@ -76,35 +72,10 @@ export interface CuesheetView {
   hooks?: string[];
 }
 
-/** `GET /runs/:id` — note that the patch is *not* here; see `fetchDiff`. */
 export interface RunDetail {
   run: Run;
   events: RunEvent[];
   hasDiff: boolean;
-}
-
-export interface NewStation {
-  id: string;
-  harness: string;
-  role: Role;
-  model?: string;
-  workspace: string;
-  paths?: string[];
-  deny?: string[];
-}
-
-export interface AddStationResponse {
-  station: Station;
-  sourcePath: string;
-  created: boolean;
-  stations: StationsResponse;
-}
-
-export function fetchContextLoadAudit(
-  projectId: string,
-  runs = 1,
-): Promise<ContextLoadAudit> {
-  return request(`${scope(projectId)}/context-audit?runs=${runs}`);
 }
 
 /**
@@ -125,7 +96,7 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(apiUrl(path), {
     headers: { "content-type": "application/json" },
     ...init,
@@ -288,33 +259,6 @@ export async function discardMemory(pendingId: string): Promise<void> {
   });
 }
 
-/**
- * The ledger — **scoped to a project**, unlike `fetchUsage` directly above.
- *
- * The pair is worth reading together: a plan window belongs to a vendor and is
- * the same wherever you are standing, while *spend* belongs to the work that
- * caused it, and the run store it is computed from is already per project.
- *
- * Fetched on demand rather than polled. It reads every run record in the
- * project, which is cheap today and is exactly the call Step 52's SQLite store
- * exists to keep cheap.
- */
-export async function fetchLedger(projectId: string): Promise<Ledger> {
-  return request(`${scope(projectId)}/ledger`);
-}
-
-/**
- * What this project's always-loaded context costs a run — Step 62.
- *
- * On demand, like the ledger it is priced against. Every figure in it is an
- * estimate and the surface that draws it has to say so; see `../context.ts`.
- */
-export async function fetchContextAudit(
-  projectId: string,
-): Promise<ContextAudit> {
-  return request(`${scope(projectId)}/context`);
-}
-
 export async function fetchRuns(
   projectId: string,
   limit?: number,
@@ -331,26 +275,6 @@ export async function fetchRun(
   runId: RunId,
 ): Promise<RunDetail> {
   return request(`${scope(projectId)}/runs/${encodeURIComponent(runId)}`);
-}
-
-/**
- * The patch, fetched only when someone opens it.
- *
- * Separate from {@link fetchRun} because a run against a workspace with a
- * large untracked tree writes a `diff.patch` measured in megabytes, and most
- * viewings of a run row never expand it. Returns `null` when the run has none.
- */
-export async function fetchDiff(
-  projectId: string,
-  runId: RunId,
-): Promise<string | null> {
-  const response = await fetch(
-    apiUrl(`${scope(projectId)}/runs/${encodeURIComponent(runId)}/diff`),
-  );
-  if (response.status === 404) return null;
-  if (!response.ok)
-    throw new ApiError(response.status, await errorText(response));
-  return response.text();
 }
 
 export const fetchChatMemory = (project: string) =>
@@ -371,8 +295,6 @@ export interface ChatHead {
 }
 export const fetchChats = (project: string) =>
   request<ChatHead[]>(scope(project) + "/chats");
-export const fetchChatModels = (project: string) =>
-  request<Station[]>(scope(project) + "/chat-models");
 export const fetchChatTurns = (project: string, id: string, before?: string) =>
   request<{ turns: Run[]; before: string | null }>(
     scope(project) +
@@ -387,7 +309,7 @@ export const sendChat = (
   options: {
     prompt: string;
     parent?: string;
-    team: boolean;
+    team?: boolean;
     model?: string;
     gpuLayers?: number;
   },
@@ -396,24 +318,6 @@ export const sendChat = (
     method: "POST",
     body: JSON.stringify(options),
   });
-
-export async function startRun(
-  projectId: string,
-  prompt: string,
-  cuesheet?: string,
-): Promise<RunId> {
-  const { runId } = await request<{ runId: RunId }>(
-    `${scope(projectId)}/runs`,
-    {
-      method: "POST",
-      body: JSON.stringify({
-        prompt,
-        ...(cuesheet !== undefined && { cuesheet }),
-      }),
-    },
-  );
-  return runId;
-}
 
 export async function stopRun(projectId: string, runId: RunId): Promise<void> {
   await request(`${scope(projectId)}/runs/${encodeURIComponent(runId)}/stop`, {
@@ -428,15 +332,5 @@ export async function answerStandby(
   await request(`/standbys/${encodeURIComponent(standbyId)}`, {
     method: "POST",
     body: JSON.stringify({ answer }),
-  });
-}
-
-export async function addStation(
-  projectId: string,
-  draft: NewStation,
-): Promise<AddStationResponse> {
-  return request(`${scope(projectId)}/stations`, {
-    method: "POST",
-    body: JSON.stringify(draft),
   });
 }

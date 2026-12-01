@@ -26,7 +26,6 @@ import type {
   Run,
   RunEvent,
   RunId,
-  RunStatus,
   Standby,
 } from "@cuesheet/core";
 import { isTerminalStatus } from "@cuesheet/core/types";
@@ -34,25 +33,6 @@ import type { RunDetail, StationsResponse } from "../api/client.js";
 import { LOADING, type Load } from "../surface.js";
 
 export type ConnectionStatus = "connecting" | "open" | "closed";
-
-/**
- * What a tile shows, distinct from the Station's *configuration*.
- *
- * Config is what you wrote; this is what is happening right now. Keyed by
- * station id and rebuilt from events, so a Station configured but never run
- * simply has no entry and renders idle.
- */
-export interface StationActivity {
-  runId: RunId;
-  status: "working" | "standby" | "idle" | "failed";
-  /** The file the agent most recently touched — the tile's middle line. */
-  currentFile?: string;
-  /** Last prose the agent emitted, for the tile's activity line. */
-  lastText?: string;
-  startedAt: string;
-  endedAt?: string;
-  cost: Cost;
-}
 
 export interface DeskState {
   /**
@@ -87,7 +67,6 @@ export interface DeskState {
   selectedRunId: RunId | null;
   /** Events per run, for runs this session has seen or opened. */
   events: Record<RunId, RunEvent[]>;
-  stationActivity: Record<string, StationActivity>;
   /** Unanswered standbys, newest last. */
   standbys: Standby[];
   /** Last thing that went wrong, shown in the header. */
@@ -117,7 +96,6 @@ export const initialState: DeskState = {
   runs: [],
   selectedRunId: null,
   events: {},
-  stationActivity: {},
   standbys: [],
   error: null,
   load: LOADING,
@@ -196,15 +174,7 @@ export function deskReducer(state: DeskState, action: DeskAction): DeskState {
           ? state.selectedRunId
           : (runs[0]?.id ?? null);
 
-      // Station activity is rebuilt from the snapshot rather than carried
-      // over: a tile still claiming to be working on a run the daemon has
-      // since finished is the exact lie a resync exists to correct.
-      const stationActivity = activityFromRuns(runs);
-
-      // And the same argument for standbys, which are the louder lie: a
-      // question with **go** and **no** buttons, for a run that ended while
-      // the app was not running. The daemon's status is the authority —
-      // a standby is open only while its run is waiting on one.
+      // Standby questions expire when their runs leave the waiting state.
       const standbys = state.standbys.filter(
         (open) =>
           runs.find((run) => run.id === open.runId)?.status === "standby",
@@ -215,7 +185,6 @@ export function deskReducer(state: DeskState, action: DeskAction): DeskState {
         runs,
         events,
         selectedRunId,
-        stationActivity,
         standbys,
       };
     }
@@ -227,18 +196,7 @@ export function deskReducer(state: DeskState, action: DeskAction): DeskState {
         runs: upsertRun(state.runs, run),
         events: { ...state.events, [run.id]: events },
       };
-      // Replay the fetched log through the same folding the live path uses,
-      // so an opened *live* run populates tiles identically — but through
-      // `foldEvent`, not `applyEvent`: the events are already in place, and
-      // re-appending them would double the log every time a run is opened.
-      //
-      // A run that has already ended is never replayed. Its record is the
-      // authority on everything folding would produce, and folding it anyway
-      // is how opening a finished run re-opens a standby nobody can answer,
-      // re-lights a tile for work that stopped, and adds its `cost` events on
-      // top of the total already in the record. Found by force-quitting the
-      // app mid-standby and relaunching: the run was correctly `interrupted`
-      // on disk and the Desk showed it waiting for an answer.
+      // Terminal records already contain final totals. Replaying them could reopen a resolved standby.
       if (isTerminalStatus(run.status)) return next;
       return events.reduce(foldEvent, next);
     }
@@ -327,12 +285,6 @@ function foldEvent(state: DeskState, event: RunEvent): DeskState {
         next = closeStandbys(next, event.runId);
       }
 
-      // A run entering a terminal state releases every tile it held, whether
-      // or not a `done` event follows — `stopped` and `interrupted` arrive as
-      // a bare status change.
-      if (isTerminalStatus(event.status)) {
-        next = releaseStations(next, event.runId, event.at, event.status);
-      }
       // Selecting the newest run automatically is what makes "type a prompt
       // and watch it" work without a click.
       if (event.status === "running") {
@@ -342,40 +294,12 @@ function foldEvent(state: DeskState, event: RunEvent): DeskState {
     }
 
     case "text":
-      return touchStation(next, event, (activity) => {
-        // A whitespace-only chunk keeps the previous line rather than
-        // blanking the tile. `exactOptionalPropertyTypes` is on, so an absent
-        // `lastText` has to stay absent rather than become `undefined`.
-        const chunk = event.chunk.trim();
-        const lastText = chunk !== "" ? chunk : activity.lastText;
-        return {
-          ...activity,
-          status: "working",
-          ...(lastText !== undefined && { lastText }),
-        };
-      });
-
     case "tool":
-      return touchStation(next, event, (activity) => ({
-        ...activity,
-        status: "working",
-      }));
-
     case "file":
-      return touchStation(next, event, (activity) => ({
-        ...activity,
-        status: "working",
-        currentFile: event.path,
-      }));
+      return next;
 
     case "cost": {
-      const withStation = touchStation(next, event, (activity) => ({
-        ...activity,
-        cost: addCost(activity.cost, event),
-      }));
-      // Run totals accumulate independently of tiles: a run with no station
-      // events still has to show a bill.
-      return patchRun(withStation, event.runId, (run) => ({
+      return patchRun(next, event.runId, (run) => ({
         ...run,
         cost: addCost(run.cost, event),
       }));
@@ -396,17 +320,13 @@ function foldEvent(state: DeskState, event: RunEvent): DeskState {
         kind: "permission",
         at: event.at,
       };
-      const withStandby: DeskState = {
+      return {
         ...next,
         standbys: [
           ...next.standbys.filter((open) => open.id !== standby.id),
           standby,
         ],
       };
-      return markStations(withStandby, event.runId, (activity) => ({
-        ...activity,
-        status: "standby",
-      }));
     }
 
     case "denial":
@@ -438,19 +358,13 @@ function foldEvent(state: DeskState, event: RunEvent): DeskState {
 
     case "done": {
       next = closeStandbys(next, event.runId);
-      const finished = patchRun(next, event.runId, (run) => ({
+      return patchRun(next, event.runId, (run) => ({
         ...run,
         status: event.result.status,
         finishedAt: event.at,
         result: event.result,
         cost: event.result.cost,
       }));
-      return releaseStations(
-        finished,
-        event.runId,
-        event.at,
-        event.result.status,
-      );
     }
 
     case "error": {
@@ -510,76 +424,6 @@ function upsertRun(runs: Run[], run: Run): Run[] {
   return next;
 }
 
-/** Events that name a Station. The others cannot move a tile. */
-type StationEvent = Extract<RunEvent, { stationId: string }>;
-
-function touchStation(
-  state: DeskState,
-  event: StationEvent,
-  apply: (activity: StationActivity) => StationActivity,
-): DeskState {
-  const existing = state.stationActivity[event.stationId];
-  const base: StationActivity = existing ?? {
-    runId: event.runId,
-    status: "working",
-    startedAt: event.at,
-    cost: { ...ZERO_COST },
-  };
-  // A Station picked up by a *newer* run starts fresh: carrying the previous
-  // run's file and cost into a new run's tile misreports both.
-  const activity =
-    existing && existing.runId !== event.runId
-      ? {
-          runId: event.runId,
-          status: "working" as const,
-          startedAt: event.at,
-          cost: { ...ZERO_COST },
-        }
-      : base;
-
-  return {
-    ...state,
-    stationActivity: {
-      ...state.stationActivity,
-      [event.stationId]: apply(activity),
-    },
-  };
-}
-
-function markStations(
-  state: DeskState,
-  runId: RunId,
-  apply: (activity: StationActivity) => StationActivity,
-): DeskState {
-  const entries = Object.entries(state.stationActivity).map(([id, activity]) =>
-    activity.runId === runId
-      ? ([id, apply(activity)] as const)
-      : ([id, activity] as const),
-  );
-  return { ...state, stationActivity: Object.fromEntries(entries) };
-}
-
-function releaseStations(
-  state: DeskState,
-  runId: RunId,
-  at: string,
-  status: RunStatus,
-): DeskState {
-  return markStations(state, runId, (activity) => ({
-    ...activity,
-    status: status === "failed" ? "failed" : "idle",
-    endedAt: at,
-  }));
-}
-
-/**
- * Rebuild tile state from run records alone, for the resync path.
- *
- * Only non-terminal runs can hold a Station, so this is mostly a way of
- * *clearing* stale activity. A run still `running` after a reconnect keeps its
- * tiles lit, but without a current file until the next event says otherwise —
- * claiming the last file we happened to see would be inventing state.
- */
 /** Every open question belonging to one run, closed. */
 function closeStandbys(state: DeskState, runId: string): DeskState {
   if (!state.standbys.some((open) => open.runId === runId)) return state;
@@ -587,23 +431,6 @@ function closeStandbys(state: DeskState, runId: string): DeskState {
     ...state,
     standbys: state.standbys.filter((open) => open.runId !== runId),
   };
-}
-
-function activityFromRuns(runs: Run[]): Record<string, StationActivity> {
-  const activity: Record<string, StationActivity> = {};
-  // Oldest first, so a Station claimed by two runs ends up owned by the newer.
-  for (const run of [...runs].reverse()) {
-    if (isTerminalStatus(run.status)) continue;
-    for (const stationId of run.stationIds) {
-      activity[stationId] = {
-        runId: run.id,
-        status: run.status === "standby" ? "standby" : "working",
-        startedAt: run.startedAt ?? run.createdAt,
-        cost: run.cost,
-      };
-    }
-  }
-  return activity;
 }
 
 function addCost(

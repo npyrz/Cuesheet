@@ -32,6 +32,8 @@ export interface HarnessRuntimeOptions {
 }
 
 export interface HarnessRuntime {
+  modelRouting: boolean;
+  invalidateProbe: (id: string) => void;
   registry: HarnessRegistry;
   executorFactory: (deps: ExecutorFactoryDeps) => RunExecutor;
   prober: HarnessProber;
@@ -65,6 +67,10 @@ export function harnessRuntime(
   >();
   return {
     registry,
+    modelRouting: options.registry === undefined,
+    invalidateProbe: (id) => {
+      probes.delete(id);
+    },
     executorFactory: ({
       config,
       env,

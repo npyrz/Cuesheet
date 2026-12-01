@@ -21,7 +21,6 @@ roadmap and status record.
 - [Usage, routing, and the ledger](#usage-routing-and-the-ledger)
 - [Gates](#gates)
 - [The Commons](#the-commons)
-- [Pocket phone access](pocket.md)
 - [HTTP and WebSocket API](#http-and-websocket-api)
 - [Development](#development)
 - [Security and privacy](#security-and-privacy)
@@ -285,9 +284,6 @@ deferred table as a working feature. Commons `store`, `sync`, `project_to`, and
 `mcp` settings from older examples are also preserved but do not override the
 built-in paths, repository remote, or automatic connector behavior.
 
-Pocket is configured globally through the local Desk/API and
-`~/.cuesheet/pocket.json`; `[remote]` remains inactive. See [Pocket](pocket.md)
-for pairing, private HTTPS setup and its separate restricted listener.
 
 ## Roles and leashes
 
@@ -582,8 +578,7 @@ refused rather than risking damage to hand-written content.
 
 ### Context cost audit
 
-Open **Context cost** in the project's Desk view, or choose **Audit context cost**
-in the command palette. From a built checkout, `npx cuesheet context --runs 10`
+From a built checkout, `npx cuesheet context --runs 10`
 reads the detailed report; `--project ID` selects a project explicitly. Without
 `--runs`, `cuesheet context` prints the priced summary described in
 [What your context already costs](#what-your-context-already-costs). The detailed
@@ -597,7 +592,7 @@ Each file's current UTF-8 size is estimated at four bytes per token. The Cueshee
 projection block is shown as a subtotal within the file, not added to it. Per-Station
 figures include only that harness's declared project/workspace and user context
 files. Per-cuesheet figures count each Station cue, including repeats, and ignore
-Gate and hook cues. The default run uses the first configured Station; the total
+Gate and hook cues. The audit models the default manual workflow using the first configured Station. The total
 for every Station once is labelled separately. `runs` multiplies the current
 estimate, rather than reconstructing earlier files from history.
 
@@ -607,8 +602,7 @@ audit. Context outside the declared files (ancestor/nested instructions, vendor
 system prompts, inline Commons, task briefs, diffs and tool results) is excluded.
 Skipped reviews, early stops and cap fallback routing can change actual loads.
 These are estimated input tokens, not a dollar bill: caching, model prices and
-subscription windows affect what they cost. The palette separately estimates
-the typed prompt, and Gate results name changed files omitted from review.
+subscription windows affect what they cost. Named workflow submissions also return a prompt estimate.
 
 ## HTTP and WebSocket API
 
@@ -806,9 +800,7 @@ Report vulnerabilities using the private route in [SECURITY.md](../SECURITY.md).
 Current, verifiable properties:
 
 - The daemon binds to IPv4 loopback by default.
-- The Desk API refuses non-loopback binds. Optional Pocket serves a separate
-  loopback listener with expiring paired-device credentials and a restricted
-  standby-only API behind operator-configured Tailscale HTTPS.
+- The Desk API accepts loopback connections only.
 - Cuesheet shells out to CLIs authenticated by the user; it does not proxy or
   store their model API credentials.
 - Project registry, run records, and Commons facts are local files.
@@ -825,9 +817,6 @@ Important limits:
 
 - The daemon API has no authentication layer. Keep it on loopback and do not
   expose port 7373 to an untrusted network.
-- Pocket pairing, expiring device tokens and a private Tailscale Serve setup
-  are implemented in current source. Actual tailnet/physical-phone acceptance
-  is outstanding; background push delivery is not present. See [Pocket](pocket.md).
 - Secret redaction before prompts or diffs leave the machine is planned, not
   present. Vendor CLIs receive the material required for the run under their
   own account and product terms.

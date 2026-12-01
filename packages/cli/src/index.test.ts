@@ -176,8 +176,28 @@ describe("the cuesheet CLI", () => {
     expect(output).toContain("MOCK.md\t1,000\t0\t1,000\tbuilder");
   });
 
-  it("registers a project and queues its named cuesheet from a nested directory", async () => {
-    const active = await boot();
+  it("starts an ordinary prompt in a durable routed chat and omits the demo provider", async () => {
+    const d = await boot({
+      knownHarnesses: () => ["mock", "codex"],
+      prober: async (harness) => ({ harness, installed: true, authed: true }),
+    });
+    expect(await runCli(["project", "add"], cliOptions())).toBe(0);
+    const id = output[0]!.split("\t")[0];
+    output.length = 0;
+    expect(await runCli(["models"], cliOptions())).toBe(0);
+    expect(output).toEqual(["codex\tcodex\tengineer"]);
+    output.length = 0;
+    expect(await runCli(["run", "Say hello"], cliOptions())).toBe(0);
+    const runId = output[0]!.split(" ")[1];
+    const res = await fetch(d.url + "/projects/" + id + "/chats");
+    expect(await res.json()).toMatchObject([{ latest: runId }]);
+  });
+
+  it("registers a project and starts an auto-routed chat from a nested directory", async () => {
+    const active = await boot({
+      knownHarnesses: () => ["codex"],
+      prober: async (harness) => ({ harness, installed: true, authed: true }),
+    });
     expect(
       await runCli(["project", "add", projectRoot], cliOptions(home)),
     ).toBe(0);
@@ -194,21 +214,19 @@ describe("the cuesheet CLI", () => {
     output.length = 0;
     expect(
       await runCli(
-        ["run", "--cuesheet", "ship", "Please implement the change"],
+        ["run", "Please implement the change"],
         cliOptions(path.join(projectRoot, "nested")),
       ),
     ).toBe(0);
     const runId = output[0]?.match(/^Queued (\S+)/)?.[1];
     expect(runId).toBeTruthy();
-    // Shown, and never without the word that says what kind of number it is.
-    expect(output[0]).toMatch(/about \d+ tokens \(estimated\)/);
     const detail = await fetch(`${active.url}/projects/${id}/runs/${runId}`);
     expect(detail.status).toBe(200);
     expect(
       (await detail.json()) as { run: { cuesheetId: string; prompt: string } },
     ).toMatchObject({
       run: {
-        cuesheetId: "ship",
+        chat: { reason: "Workspace edits" },
         prompt: "Please implement the change",
       },
     });

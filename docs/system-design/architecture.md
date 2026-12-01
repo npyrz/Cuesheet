@@ -2,9 +2,9 @@
 
 ## Design center
 
-The daemon is the product. The Desk, Electron shell, terminal CLI, and Pocket phone view are HTTP clients of the same backend. Product behavior belongs behind that API; Electron is packaging and native integration, not a second backend.
+The daemon is the product. The Desk, Electron shell, and terminal CLI are HTTP clients of the same backend. Product behavior belongs behind that API; Electron is packaging and native integration, not a second backend.
 
-The unrestricted Desk API binds to loopback on port 7373 and refuses non-loopback hosts. Optional Pocket uses a second loopback listener on port 7374, exposing only authenticated standby reads/answers behind operator-managed Tailscale HTTPS. Its pairing, expiry and revocation boundary is described in [Pocket](../pocket.md).
+The unrestricted Desk API binds to loopback on port 7373 and refuses non-loopback hosts.
 
 ```mermaid
 flowchart LR
@@ -12,12 +12,10 @@ flowchart LR
         Desk[React Desk]
         Shell[Electron shell]
         CLI[Terminal CLI]
-        Phone[Pocket phone view]
     end
 
     subgraph Daemon[cuesheetd]
         API[HTTP and WebSocket]
-        Pocket[Restricted Pocket API]
         Standbys[Shared standby registry]
         Registry[Project registry]
         Runtimes[Project runtimes]
@@ -35,9 +33,6 @@ flowchart LR
     Shell --> Desk
     Desk --> API
     CLI --> API
-    Phone --> Tailnet[Private Tailscale HTTPS]
-    Tailnet --> Pocket
-    Pocket --> Standbys
     API --> Standbys
     API --> Registry
     API --> Runtimes
@@ -77,7 +72,7 @@ The arrows mean “is depended on by.” The important boundary is that `core` h
 | `core` | Domain and wire types, config schemas, roles, leashes, gates, limits, project registry, Commons fact format, paths |
 | `harness` | Harness interface, registry, process/workspace helpers, built-in `mock`, `claude-code`, `codex`, and `ollama` adapters |
 | `daemon` | API, project runtimes, queues, execution, event buses, run storage, usage cache, Commons storage, projection, MCP recall, and Git sync |
-| `ui` | Responsive React Desk; project, run, limits, ledger, and first-run surfaces |
+| `ui` | Project chats, agent terminals, subscription windows, provider connections and the local model library |
 | `desktop` | Electron lifecycle, daemon ownership/attachment, preload bridge, tray, notifications, native folder picker |
 | `cli` | Terminal client for project registration, Station discovery, runs, and standbys |
 
@@ -95,11 +90,8 @@ flowchart TB
 
     Current --> C5[Terminal client]
 
-    Current --> C6[Pocket pairing and mobile standby]
+    Current --> C6[Project chats, model routing and agent terminals]
     Current --> C7[SQLite and versioned migrations]
-    Planned --> P1[Background phone push delivery]
     Planned --> P2[Optional installer signing]
     Planned --> P3[Caller, On-Call, fleet, ecosystem]
 ```
-
-Pocket reuses the built UI with its own focused phone page. Actual tailnet/physical-phone acceptance remains open; the source is verified over HTTP and in a phone-width browser walkthrough.

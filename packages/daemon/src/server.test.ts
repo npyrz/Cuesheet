@@ -415,6 +415,19 @@ describe("the pre-run check", () => {
   });
 });
 
+describe("local listener", () => {
+  it("refuses external binds and has no phone settings endpoint", async () => {
+    await expect(
+      startDaemon({ env, host: "0.0.0.0", port: 0 }),
+    ).rejects.toThrow(/must stay on loopback/);
+    await boot();
+    for (const url of ["/pocket/settings", "/api/pocket/settings"])
+      expect((await daemon.app.inject({ method: "GET", url })).statusCode).toBe(
+        404,
+      );
+  });
+});
+
 describe("GET /health", () => {
   it("returns ok and a version", async () => {
     // Step 8's done-when, against a real listening server. Global on purpose:
@@ -474,9 +487,7 @@ describe("GET /stations", () => {
       message: string;
     }>;
     expect(warnings.some((w) => w.table === "remote")).toBe(true);
-    expect(warnings.some((w) => w.message.includes("Phone pairing"))).toBe(
-      true,
-    );
+    expect(warnings.some((w) => w.message.includes("local daemon"))).toBe(true);
     // Neither of the two that have since shipped warns any more.
     expect(warnings.some((w) => w.table === "gate")).toBe(false);
     expect(warnings.some((w) => w.table === "limits")).toBe(false);

@@ -15,9 +15,7 @@ import {
 } from "react";
 import type { ListedProject, RunEvent, RunId } from "@cuesheet/core";
 import {
-  addStation,
   answerStandby,
-  fetchDiff,
   fetchProjects,
   openProject,
   fetchRun,
@@ -25,13 +23,10 @@ import {
   fetchStations,
   fetchUsage,
   forgetProject,
-  startRun,
   stopRun,
-  type NewStation,
 } from "../api/client.js";
 import { bridge } from "../api/base.js";
 import { connectEvents } from "../api/socket.js";
-import { activeProject } from "../switcher.js";
 import { LOADING, READY } from "../surface.js";
 import { deskReducer, initialState, type DeskState } from "./reducer.js";
 
@@ -96,12 +91,9 @@ export interface DeskApi {
    * way back is the other half of a switcher.
    */
   closeProject(): void;
-  start(prompt: string, cuesheet?: string): Promise<void>;
   stop(runId: RunId): Promise<void>;
   select(runId: RunId): Promise<void>;
   answer(standbyId: string, answer: "go" | "no"): Promise<void>;
-  create(draft: NewStation): Promise<void>;
-  diff(runId: RunId): Promise<string | null>;
   dismissError(): void;
   /** Ask the daemon for the project list again. See {@link ProjectState}. */
   retry(): void;
@@ -426,20 +418,6 @@ export function useDesk(): DeskApi {
     };
   }, [projectId, resync, adopt]);
 
-  const start = useCallback(
-    async (prompt: string, cuesheet?: string) => {
-      if (projectId === null) return;
-      try {
-        await startRun(projectId, prompt, cuesheet);
-        // No optimistic insert: the `status` event that follows carries the
-        // real run id, and guessing one would leave a ghost row behind.
-      } catch (error) {
-        fail(error);
-      }
-    },
-    [projectId, fail],
-  );
-
   const stop = useCallback(
     async (runId: RunId) => {
       if (projectId === null) return;
@@ -478,24 +456,6 @@ export function useDesk(): DeskApi {
       }
     },
     [fail],
-  );
-
-  const create = useCallback(
-    async (draft: NewStation) => {
-      if (projectId === null) throw new Error("No project is open.");
-      // Deliberately *not* caught: the Add a Station panel shows the daemon's
-      // own message — "a station named opus is already configured" — next to
-      // the field that caused it, which a global error banner cannot do.
-      const { stations } = await addStation(projectId, draft);
-      dispatch({ type: "stations", stations });
-    },
-    [projectId],
-  );
-
-  const diff = useCallback(
-    async (runId: RunId) =>
-      projectId === null ? null : fetchDiff(projectId, runId),
-    [projectId],
   );
 
   /**
@@ -613,9 +573,10 @@ export function useDesk(): DeskApi {
     // "Cuesheet" before settling on the project is a worse first second than
     // one that arrives a beat late.
     if (project.status === "loading") return;
-    bridge()?.setActiveProject?.(
-      activeProject(project.status === "open" ? project.project : null),
-    );
+    if (project.status === "open") {
+      const { id, name, root } = project.project;
+      bridge()?.setActiveProject?.({ id, name, root });
+    } else bridge()?.setActiveProject?.(null);
   }, [project]);
 
   const dismissError = useCallback(() => {
@@ -637,12 +598,9 @@ export function useDesk(): DeskApi {
       switchTo,
       forget,
       closeProject,
-      start,
       stop,
       select,
       answer,
-      create,
-      diff,
       dismissError,
       retry,
       reload,
@@ -655,12 +613,9 @@ export function useDesk(): DeskApi {
       switchTo,
       forget,
       closeProject,
-      start,
       stop,
       select,
       answer,
-      create,
-      diff,
       dismissError,
       retry,
       reload,

@@ -1,5 +1,9 @@
 # Cuesheet — Foundation Build Plan
 
+## Windows chat harness · 2026-11-30
+
+Desktop and ordinary CLI prompts now use project chats and automatic model routing. The dashboard, command palette, demo setup and Pocket listener have been retired. The Windows runtime routes new tasks through a model coordinator. The CLI can inspect existing configurations and read historical run records. The phase notes below record earlier releases. Pocket and phone delivery are outside the current product scope.
+
 Small, ordered steps to get a **working** Cuesheet on **macOS and Windows**. Everything here is scaffolding you can tear up later; the goal is a running app you can tweak, not a finished product.
 
 The foundation scope was README milestones **M0 (Spine)** and **M1 (Desk)**, plus harness seams. The plan expanded through Gates, Projects, Limits, Commons and the context economy; Phase 15 now implements **M3 (Pocket)**. Release closure and 1.0 hardening are now explicit in Phases 16–17; researched extensions are proposed in Phase 18. Caller and On-Call stay open — see [Deferred](#deferred-on-purpose).
@@ -2479,7 +2483,7 @@ and enabling remote access never exposes the unrestricted Desk API.
 - [x] **The built UI was driven.** macOS browser at 390 × 844: pair, read two
   fixture questions, GO, NO, generate QR, revoke in the Desk and reload the phone
   to observe refusal. No horizontal overflow. A disposable profile and loopback
-  proxy simulated the HTTPS terminator; the screenshot is in [the guide](docs/pocket.md).
+  proxy simulated the HTTPS terminator; the screenshot is in [the guide](https://github.com/npyrz/Cuesheet/blob/894c1c8/docs/pocket.md).
 - [ ] **Actual Tailscale HTTPS and physical phone.** Tailscale is not installed
   on this host. The operator setup command follows its current official Serve
   documentation; neither a real tailnet nor a physical-phone alert has been observed.
@@ -2525,7 +2529,7 @@ needs its own delivery design and is explicitly unbuilt. The browser walk
 found an empty-state sentence implying a declined run would continue; it now
 says only that new questions will appear.
 
-The setup and wire contracts are in [docs/pocket.md](docs/pocket.md). No
+The setup and wire contracts are in [docs/pocket.md](https://github.com/npyrz/Cuesheet/blob/894c1c8/docs/pocket.md). No
 Tailscale configuration was changed, no user device was paired, and this is
 not a published-release claim.
 

@@ -207,12 +207,35 @@ export interface LocalHardware {
   }[];
 }
 
+export type GpuPolicy =
+  | { mode: "auto" | "balanced" | "performance" | "cpu" }
+  | { mode: "custom"; layers: number };
+export interface ModelTransfer {
+  name: string;
+  active: boolean;
+  status: string;
+  percent?: number;
+  error?: string;
+}
+export interface ModelFit {
+  name: string;
+  fit: string;
+  score: number;
+  tps: number;
+}
 export interface ChatTurn {
   id: string;
   title: string;
   parent?: RunId;
-  agents: { station: Station; assignment: "scout" | "planner" | "lead" }[];
+  agents: {
+    station: Station;
+    task?: string;
+    assignment: "scout" | "planner" | "lead";
+  }[];
   reason: string;
+  coordinator?: Station;
+  kind?: "answer" | "inspect" | "edit";
+  modelLayers?: Record<string, number>;
   gpuLayers?: number;
 }
 

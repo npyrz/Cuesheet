@@ -1,5 +1,21 @@
 import { describe, expect, it } from "vitest";
-import { COPY, describeSurface, LOADING, READY, type Load } from "./surface.js";
+import { describeSurface, LOADING, READY, type Load } from "./surface.js";
+
+const COPY = {
+  stations: {
+    loading: "Reading this project’s configuration…",
+    empty: "No Stations yet — nobody is on this project.",
+    emptyDetail: "Nothing here requires you to open the TOML.",
+    action: "Add a Station",
+    failed: "This project’s configuration could not be read.",
+  },
+  runs: {
+    loading: "Reading this project’s runs…",
+    empty: "No runs yet.",
+    emptyDetail: "Press the key hint in the top bar, type a prompt, and go.",
+    failed: "This project’s runs could not be read.",
+  },
+};
 
 const failed: Load = { status: "failed", error: "connect ECONNREFUSED" };
 

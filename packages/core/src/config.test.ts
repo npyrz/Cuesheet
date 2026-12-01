@@ -164,12 +164,14 @@ cues = [{ station = "opus", action = "implement" }, { gate = "nope" }]
 });
 
 describe("the README's compact config example", () => {
-  it("parses without warnings about missing Stations or Gates", () => {
+  it("configures the documented workspace permissions for chat routing", () => {
     const loaded = parseConfig(
       documentedConfigBlock("README.md", "Configuration"),
       "README.md",
     );
-    expect(loaded.config.cuesheet["ship"]?.cues).toHaveLength(3);
+    expect(loaded.config.station).toMatchObject([
+      { id: "builder", role: "engineer", paths: ["src/**", "tests/**"] },
+    ]);
     expect(
       loaded.warnings.filter(({ table }) =>
         ["station", "cuesheet", "gate"].includes(table ?? ""),

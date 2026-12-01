@@ -22,16 +22,14 @@ The current source is building toward `v0.5.0-beta`; it is not a beta release ye
 |---|---|
 | Daemon and Desk | Working: HTTP/WebSocket daemon, Electron app, React UI, queues, live streams, durable run records in a per-project SQLite store |
 | Chat workspace | Durable project chats, task-based model routing, concurrent read-only subagents, streamed terminals and shared project notes |
-| Local hardware | Windows CPU/RAM and NVIDIA GPU telemetry, with per-turn Ollama GPU layer controls |
+| Local hardware | Windows CPU/RAM and NVIDIA GPU telemetry, device offload profiles, and llmfit model recommendations |
 | Harnesses | Claude Code and Codex run real work; Ollama is supported for the `worker` role |
 | Safety and review | Roles, path leashes, two-vendor Gates, Holds, and stop/recovery behavior work |
 | Projects | One daemon serves multiple isolated projects with independent config, history, queues, and events |
 | Limits and cost | Usage reporting, pre-run refusal, role-safe fallback routing, and the project ledger work |
-| Context cost | Read-only Desk/CLI audit estimates declared context per file, Station, cuesheet and run count, including projection size and observed ledger-based prices |
+| Context cost | Read-only CLI audit estimates declared context per file, Station, cuesheet and run count, including projection size and observed ledger-based prices |
 | Repo map | Optional stable source/export map in generated context; [two paired real-Claude fixture tasks](docs/experiments/repo-map-2026-10-05/README.md) each saved one discovery call before the first edit |
 | Commons | Git-backed facts, approval inbox, projections, MCP recall, and operator-owned remote sync work |
-| Pocket | Opt-in QR pairing and a phone standby view through private Tailscale HTTPS; expiring/revocable sessions and GO/NO work in source. Physical phone/tailnet verification remains open |
-| Still to build | Caller, On-Call, and background phone push delivery |
 | CLI | The `cuesheet` command registers projects and controls runs through the daemon API |
 | Upgrades | Five historical published releases have captured profiles, including SQLite/WAL history; ten later published builds still need captures as of 2026-10-06. Config, registry and run store are versioned; incompatible file-backend selection refuses before hiding SQLite history |
 | Local diagnostics | Durable crash/run context and a previewable report in the Desk; copy/download stays local until you attach it |
@@ -39,27 +37,23 @@ The current source is building toward `v0.5.0-beta`; it is not a beta release ye
 
 For exact completion criteria and the next build step, see [PLAN-STEP.MD](PLAN-STEP.MD).
 
-To connect a phone, open **Pocket** in the local Desk and follow the
-[pairing and private HTTPS guide](docs/pocket.md). Pocket uses its own restricted
-loopback listener on port 7374; keep the Desk API on port 7373 local.
-
 ## Windows chat workspace
 
-Open a project in the desktop app, choose **New chat**, and send a task. The default **Auto route** selects a ready model using the request, the available roles, and measured usage caps. You can also select the lead explicitly. **Subagents** adds a planning worker for implementation and analysis. Larger edits can also launch a workspace scout. The two read-only delegates can run concurrently and hand their findings to the lead before it edits the workspace.
+Open a project, choose **New chat**, and describe the task. A routing model selects the lead and up to two read-only helpers from connected providers. The router assigns each helper a specific task, respects project permissions and usage caps, and summarizes the findings in chat. Agent output streams into separate terminals on the right.
 
-The left sidebar holds projects and durable conversations. The center shows the selected chat and composer. **View output** selects a turn in the right-side terminal panel, including its commands, file events and model output. **Project settings** opens the existing Station, Gate and run controls.
+The left sidebar holds projects and durable conversations. The center shows the selected chat and composer. **View output** selects a turn in the right-side terminal panel, including its commands, file events and model output. **Project settings** shows provider readiness, configuration warnings, updates and diagnostics.
 
 - Windows can use a dedicated standalone Codex installation via `npm install --prefix "$env:LOCALAPPDATA/Cuesheet/tools" @openai/codex` in PowerShell. Set `CUESHEET_CODEX_BIN` to select a specific executable.
-- Claude Code and Codex use the locally installed, signed-in CLIs. Use **Models → Configure** to name a model and set its role and workspace. Ollama discovers the models on its server through `/api/tags`. Local models handle text tasks and planning.
+- **Project settings** connects Claude Code and Codex using their browser sign-in. In **Ollama library**, install a tag, remove a model, or find coding models matched to this PC by [llmfit](https://github.com/AlexsJones/llmfit). Windows x64 fetches a checksum-verified copy on first use if llmfit is missing.
 - **Shared memory** edits the project's `CUESHEET.md`. Each agent receives these notes, approved Commons facts, and recent chat context. The complete conversation remains available after restart.
-- **Provider usage** shows project token counts and available plan windows. Codex queries its local app server. Claude Code reports the limits present in its run stream.
-- **Ollama GPU settings** shows CPU, memory and available NVIDIA telemetry. The layer count applies to the next turn, including local subagents. Enter zero for CPU, a positive count to request partial offload, or leave it blank for automatic placement. The backend determines actual placement and instantaneous utilization.
+- **Plan usage** shows subscription windows and reset information when providers report them. Claude Code can report a status without a percentage.
+- **Device GPU profile** saves a mode for this PC. Balanced and performance estimate offload for each model using free NVIDIA VRAM, model size and layer count. Auto uses Ollama placement, CPU requests zero layers, and Custom accepts a layer count. Utilization varies during inference.
 
 ## Why Cuesheet
 
 Coding agents are good at doing work, but each vendor brings its own session model, memory, limits, and controls. Cuesheet owns the durable layer around them:
 
-- **One desk:** see every Station, run, finding, and cost in one place.
+- **One desk:** switch projects and chats, watch each agent’s terminal and check provider usage.
 - **Replaceable harnesses:** switch models or vendors without rebuilding your workflow.
 - **Enforced roles:** engineers, reviewers, and workers get different permissions, not merely different prompts.
 - **Independent review:** Gates can require a second vendor before work passes.
@@ -90,7 +84,7 @@ npm run build
 npm run dev -w packages/desktop
 ```
 
-The app opens on the project launcher. Add or open a project, add a Station, choose its harness and role, point it at a workspace, and start a run from the Desk.
+The app opens on the project launcher. Open a project folder and send your first chat. Auto route discovers signed-in providers and locally available Ollama models.
 
 For browser development, run the daemon and UI separately:
 
@@ -109,15 +103,13 @@ another, register a project and copy the id it prints:
 ```bash
 npx cuesheet project add /path/to/your/project
 npx cuesheet context --project PROJECT_ID --runs 10
-npx cuesheet stations --project PROJECT_ID
-npx cuesheet run --project PROJECT_ID --cuesheet ship "Add a regression test"
+npx cuesheet models --project PROJECT_ID
+npx cuesheet run --project PROJECT_ID "Add a regression test"
 npx cuesheet runs --project PROJECT_ID
 npx cuesheet show RUN_ID --project PROJECT_ID
 ```
 
-The named cuesheet must exist in that project's `cuesheet.toml`; omit
-`--cuesheet ship` to use its first configured Station. `run` queues work and
-prints its id. From inside a registered project, including a subdirectory, the
+A prompt starts an auto-routed chat that also appears in the Desk and prints its run ID. From inside a registered project, including a subdirectory, the
 `--project` option is optional. `cuesheet stop RUN_ID` stops a run,
 `cuesheet rewind RUN_ID` undoes a finished run's own changes (`--check` only
 reports whether it would apply), `cuesheet context` estimates what the
@@ -151,43 +143,23 @@ The script fetches the exact published release tag, fast-forwards a clean checko
 
 ## Configuration
 
-A **Station** combines one harness, model, role, workspace, and leash. A relative `workspace` is resolved against the **project root** — the folder you opened — whether this file is committed at `<root>/cuesheet.toml` or kept privately at `~/.cuesheet/projects/<id>/cuesheet.toml`, and never against the directory the daemon was started from. So `"."` is the project itself. Absolute and `~` paths are used as written, which is how a Station works in a checkout outside the project. A project can use several Stations in an ordered cuesheet:
+Chats work with an empty project folder. Existing `cuesheet.toml` provider profiles can restrict a model’s workspace, role and file paths. A relative workspace resolves against the project folder. Configure this computer’s provider connections and GPU profile in **Project settings**. Historical run records remain available through the CLI and daemon.
+
+For example, this profile limits the Codex workspace to a project’s source and tests.
 
 ```toml
 [[station]]
-id        = "engineer"
-harness   = "claude-code"
-role      = "engineer"
+id = "builder"
+harness = "codex"
+role = "engineer"
 workspace = "."
-paths     = ["src/**", "tests/**"]
-deny      = ["**/*.env", ".git/**"]
-
-[[station]]
-id        = "reviewer"
-harness   = "codex"
-role      = "reviewer"
-workspace = "."
-paths     = ["src/**", "tests/**"]
-deny      = ["**/*.env", ".git/**"]
-
-[gate.default]
-require          = "1-of-1"
-distinct_vendors = 2
-blocking         = ["security", "correctness"]
-
-[cuesheet.ship]
-cues = [
-  { station = "engineer", action = "implement" },
-  { station = "reviewer", action = "review" },
-  { gate = "default" },
-]
+paths = ["src/**", "tests/**"]
+deny = [".git/**", "**/*.env"]
 ```
-
-The engineer produces a diff, the reviewer evaluates it independently, and the Gate either passes the run or holds it with structured findings. Every event and artifact is retained in the run record.
 
 ## Architecture
 
-The daemon is the product. The desktop shell, browser Desk, terminal client, and Pocket phone client all use the same project-scoped HTTP and WebSocket API. Anything the app can do must be possible through that API.
+The daemon is the product. The desktop shell, browser Desk and terminal client all use the same project-scoped HTTP and WebSocket API. Anything the app can do must be possible through that API.
 
 Dependency direction stays one-way:
 
@@ -218,7 +190,7 @@ npm run format:check
 npm test
 ```
 
-Open **local diagnostics** on the launch screen, or **diagnostics** in an open project's top bar (also in the command palette), to preview, copy or download a bug report. Add your reproduction steps and review the text before attaching it. Cuesheet does not upload reports.
+Open **local diagnostics** on the launch screen, or **Project settings → Diagnostics** in an open chat, to preview, copy or download a bug report. Add your reproduction steps and review the text before attaching it. Cuesheet does not upload reports.
 
 The log is at `~/.cuesheet/diagnostics/events.jsonl` (`%USERPROFILE%\.cuesheet\diagnostics\events.jsonl` on Windows), with two rotated copies and a session checkpoint beside it. It records runtime versions, timestamps, run IDs, hashed project/Station identifiers, state transitions, error classes, known OS error codes and path-free stack locations. Prompts, tool payloads, source, diffs, credentials and error messages are excluded. This is a separate diagnostic record; ordinary run history still contains the work you asked the harness to do. A forced kill cannot write a final stack trace; the last persisted context and next-start recovery identify what was interrupted. If the app cannot reopen, those diagnostic files can be inspected locally and attached after review. Logs rotate at 512 KiB, keeping the current file and two older files.
 

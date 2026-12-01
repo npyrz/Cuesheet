@@ -3,17 +3,15 @@
  *
  * This is the product. The Desk, the CLI, and later the phone are all clients
  * of HTTP routes, so there are no Electron-only shortcuts here: if the app
- * can do it, it is an HTTP call. Pocket exposes a restricted standby surface.
- *
- * The Desk must stay on loopback. Pocket uses a separate loopback listener
- * behind private Tailscale HTTPS, with expiring paired-device credentials.
- * Its routes are never a proxy to this unrestricted API.
+ * can do it, it is an HTTP call. The Desk binds to loopback.
  */
 import {
   auditContext as auditContextLoads,
   type HarnessContextFiles,
 } from "./context-audit.js";
 import Fastify, { type FastifyInstance } from "fastify";
+import { providerTools } from "./provider-routes.js";
+import { modelCaller, type AskModel } from "./coordinator.js";
 import { registerChatRoutes } from "./chat-routes.js";
 import websocket from "@fastify/websocket";
 import { stat } from "node:fs/promises";
@@ -127,10 +125,11 @@ import {
 import { createDiagnostics, type Diagnostics } from "./diagnostics.js";
 import { DAEMON_VERSION } from "./version.js";
 import { registerUpdateRoutes, type UpdateService } from "./updates.js";
-import { createPocket, type PocketOptions } from "./pocket.js";
 
 export interface StartDaemonOptions {
-  pocket?: PocketOptions;
+  modelRouting?: boolean;
+  askModel?: AskModel;
+  invalidateProbe?: (id: string) => void;
   diagnostics?: Diagnostics;
   updates?: UpdateService;
   /** `0` binds an ephemeral port — what tests use, so they never collide. */
@@ -324,9 +323,7 @@ export async function startDaemon(
   const env = options.env ?? hostEnv();
   const host = options.host ?? "127.0.0.1";
   if (!["127.0.0.1", "::1", "localhost"].includes(host)) {
-    throw new Error(
-      "The Desk API must stay on loopback. Enable Pocket for authenticated phone access.",
-    );
+    throw new Error("The Desk API must stay on loopback.");
   }
   const requestedPort = options.port ?? DEFAULT_PORT;
   const cwd = options.cwd ?? process.cwd();
@@ -349,6 +346,10 @@ export async function startDaemon(
     sources: options.usageSources ?? (() => []),
   });
   const commons = options.commons ?? createCommonsStore({ env });
+  const projectFacts = async (id: string) =>
+    (await commons.list()).filter(
+      (f) => !f.projects.length || f.projects.includes(id),
+    );
   const commonsInbox = options.commonsInbox ?? createCommonsInbox({ env });
 
   // A finished run is the one moment plan usage actually moves — `claude-code`
@@ -423,12 +424,7 @@ export async function startDaemon(
       executorFactory: (deps: ExecutorFactoryDeps) =>
         (options.executorFactory as (d: ExecutorFactoryDeps) => RunExecutor)({
           ...deps,
-          memoryFacts: async () =>
-            (await commons.list()).filter(
-              (fact) =>
-                fact.projects.length === 0 ||
-                fact.projects.includes(deps.projectId),
-            ),
+          memoryFacts: () => projectFacts(deps.projectId),
           capped: async () =>
             cappedHarnesses(
               (await usage.get()).harnesses,
@@ -466,13 +462,6 @@ export async function startDaemon(
   const defaultProject = bootstrapped.runtime;
 
   const app = Fastify({ logger: options.logger ?? false });
-  const pocket = await createPocket({
-    env,
-    standbys,
-    registry,
-    options: options.pocket ?? {},
-  });
-  app.addHook("onClose", async () => pocket.close());
   app.addHook("onError", async (_request, _reply, error) => {
     diagnostics.error("http-error", error);
   });
@@ -547,13 +536,18 @@ export async function startDaemon(
     },
   );
 
-  pocket.register(app);
-  await app.register(async (scope) => pocket.register(scope), {
-    prefix: "/api",
-  });
   await app.register(websocket);
 
   const routeDeps: RouteDeps = {
+    projectFacts,
+    providers: providerTools(
+      env,
+      prober,
+      options.invalidateProbe ?? (() => {}),
+    ),
+    askModel:
+      options.askModel ??
+      (options.modelRouting ? modelCaller(prober) : undefined),
     ...(options.updates && { updates: options.updates }),
     standbys,
     prober,
@@ -886,6 +880,9 @@ function errorText(error: unknown): string {
 }
 
 interface RouteDeps {
+  projectFacts: (id: string) => Promise<Fact[]>;
+  providers: ReturnType<typeof providerTools>;
+  askModel: AskModel | undefined;
   updates?: UpdateService;
   standbys: StandbyRegistry;
   prober: HarnessProber;
@@ -943,7 +940,17 @@ function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
     runtimes,
   } = deps;
 
-  registerChatRoutes(app, runtimeFor, prober, knownHarnesses, usage);
+  deps.providers.register(app);
+  registerChatRoutes(
+    app,
+    runtimeFor,
+    prober,
+    knownHarnesses,
+    usage,
+    deps.askModel,
+    deps.providers.layers,
+    deps.projectFacts,
+  );
   app.get("/health", async () => ({ ok: true, version: DAEMON_VERSION }));
 
   /**
@@ -1625,11 +1632,7 @@ function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
       projectRoot: runtime.project.root,
       env,
       harnessContext,
-      memoryFacts: async () =>
-        (await commons.list()).filter(
-          (fact) =>
-            fact.projects.length === 0 || fact.projects.includes(projectId),
-        ),
+      memoryFacts: () => deps.projectFacts(projectId),
       ledger: buildLedger(await runtime.store.list()),
     });
   });
@@ -1809,6 +1812,21 @@ function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
       return reply.code(400).send({ error: "Body must be a JSON object." });
     }
     const { prompt, cuesheet } = body as Record<string, unknown>;
+    if (deps.askModel) {
+      if (cuesheet !== undefined)
+        return reply.code(410).send({
+          error: "Named workflows are retired. Send the task as a chat prompt.",
+        });
+      const routed = await app.inject({
+        method: "POST",
+        url:
+          "/projects/" + encodeURIComponent(runtime.project.id) + "/chat-turns",
+        payload: { prompt },
+      });
+      if (routed.statusCode !== 202)
+        return reply.code(routed.statusCode).send(routed.json());
+      return reply.code(202).send({ runId: routed.json<{ id: string }>().id });
+    }
     if (typeof prompt !== "string" || prompt.trim() === "") {
       return reply.code(400).send({ error: "`prompt` is required." });
     }

@@ -34,6 +34,7 @@ the `/api` prefix.
 | Scope | Route | Purpose |
 |---|---|---|
 | Global | `GET /health` | Liveness and daemon version |
+| Global | `GET /hardware` | Local hardware and NVIDIA telemetry |
 | Global | `GET /usage` | Harness plan windows |
 | Global | `GET /commons` | List facts |
 | Global | `GET /commons/history` | Git-backed history or a reason it is unavailable |
@@ -45,6 +46,11 @@ the `/api` prefix.
 | Global | `POST /standbys/:id` | Answer `go` or `no` |
 | Project | `GET /projects/:id` | Project detail |
 | Project | `DELETE /projects/:id` | Forget registry entry without deleting files |
+| Project | `GET /projects/:id/chat-models` | Ready models |
+| Project | `POST /projects/:id/chat-turns` | Route and queue a chat turn |
+| Project | `GET /projects/:id/chats` | List conversations |
+| Project | `GET /projects/:id/chats/:chatId/turns` | Page through conversation history |
+| Project | `GET, PUT /projects/:id/chat-memory` | Read and update shared project notes |
 | Project | `GET /projects/:id/stations` | Stations, probes, cuesheets, limits, warnings |
 | Project | `POST /projects/:id/stations` | Add a Station and reload config |
 | Project | `GET /projects/:id/runs` | List run summaries |
@@ -55,7 +61,7 @@ the `/api` prefix.
 | Project | `GET /projects/:id/ledger` | Project spend aggregation |
 | Project | `GET /projects/:id/ws` | Project-only event stream and bounded replay |
 
-These Desk routes are loopback-only and unauthenticated. Pocket's separate listener exposes only pairing, authenticated standby reads/answers and device disconnect. Tailscale Serve supplies private HTTPS; it must target Pocket on port 7374, never the unrestricted Desk on 7373. See [Pocket's route and access contracts](../pocket.md).
+These Desk routes are loopback-only and unauthenticated.
 
 ## Live events and reconnect
 
@@ -93,4 +99,4 @@ Electron owns native lifecycle and presentation: single-instance behavior, windo
 
 ## Phone and terminal clients
 
-The terminal client controls projects, Stations, runs and standbys through the Desk API. Pocket pairs through a one-time QR and reads/answers standbys across projects using expiring, revocable credentials. The phone polls every three seconds and resyncs when it returns to the foreground. Background push, actual tailnet/physical-phone acceptance and the independent network-security review remain open.
+Ordinary CLI prompts use the same chat route as the Desk. Existing named workflows and standby answers are available through explicit CLI commands.

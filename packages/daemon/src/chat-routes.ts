@@ -1,14 +1,19 @@
+import { chooseTeam, type AskModel, type ChatPlan } from "./coordinator.js";
+import { renderProjection } from "./projections.js";
+import type { Fact, Station } from "@cuesheet/core";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import {
   cappedHarnesses,
   checkBrief,
   DEFAULT_MAX_BRIEF_BYTES,
 } from "@cuesheet/core";
+import { harnessSetup } from "@cuesheet/core/setup";
 import type { ProjectRuntime } from "./projects.js";
 import type { HarnessProber, KnownHarnesses } from "./stations.js";
 import type { UsageCache } from "./usage.js";
 import {
   ChatError,
+  chatHistory,
   chatIndex,
   chatModels,
   planChat,
@@ -28,6 +33,9 @@ export function registerChatRoutes(
   probe: HarnessProber,
   known: KnownHarnesses,
   usage: UsageCache,
+  ask: AskModel | undefined,
+  deviceLayers: (s: Station) => Promise<number | undefined>,
+  projectFacts: (id: string) => Promise<Fact[]>,
 ) {
   app.get("/hardware", readHardware);
   app.route({
@@ -53,10 +61,11 @@ export function registerChatRoutes(
   });
   async function models(rt: ProjectRuntime) {
     const configured = rt.config().config.station;
-    const ids = new Set([
-      ...configured.map((s) => s.harness),
-      ...known().filter((id) => id !== "mock"),
-    ]);
+    const ids = new Set(
+      [...configured.map((s) => s.harness), ...known()].filter(
+        (id) => harnessSetup(id) !== null,
+      ),
+    );
     return chatModels(
       configured,
       await Promise.all([...ids].map((id) => probe(id))),
@@ -129,12 +138,54 @@ export function registerChatRoutes(
         prompt,
         async (identity, context) => {
           const [seats, windows] = await Promise.all([models(rt), usage.get()]);
-          const plan = planChat(prompt, seats, {
-            ...(model && { model }),
-            team: team ?? true,
-            capped: cappedHarnesses(windows.harnesses, limits),
-            ...(context && { context }),
-          });
+          const capped = cappedHarnesses(windows.harnesses, limits);
+          const layerCache = new Map<string, Promise<number | undefined>>();
+          function gpu(s: Station) {
+            if (s.harness !== "ollama") return Promise.resolve(undefined);
+            if (typeof gpuLayers === "number")
+              return Promise.resolve(gpuLayers);
+            const key = s.model ?? s.id;
+            const cached = layerCache.get(key);
+            if (cached) return cached;
+            const result = deviceLayers(s);
+            layerCache.set(key, result);
+            return result;
+          }
+          const coordinatorContext = ask
+            ? await Promise.all([
+                readChatMemory(rt.project.root).then((n) =>
+                  n.text.slice(0, 3000),
+                ),
+                projectFacts(rt.project.id).then((f) =>
+                  renderProjection(f).slice(0, 2000),
+                ),
+                parent
+                  ? chatHistory(rt.store, parent).then((h) => h.slice(-3000))
+                  : Promise.resolve(""),
+              ])
+            : [];
+          const plan: ChatPlan = ask
+            ? await chooseTeam(
+                prompt,
+                coordinatorContext.filter(Boolean).join("\n\n"),
+                seats.filter((s) => !capped.includes(s.harness)),
+                ask,
+                gpu,
+              )
+            : planChat(prompt, seats, {
+                team: team ?? true,
+                capped,
+                ...(model && { model }),
+                ...(context && { context }),
+              });
+          const modelLayers: Record<string, number> = {};
+          for (const s of [
+            ...plan.agents.map((a) => a.station),
+            ...(plan.coordinator ? [plan.coordinator] : []),
+          ]) {
+            const n = await gpu(s);
+            if (n !== undefined && s.model) modelLayers[s.model] = n;
+          }
           return rt.queue.enqueue({
             prompt,
             workspace: plan.agents.at(-1)?.station.workspace ?? rt.project.root,
@@ -142,6 +193,7 @@ export function registerChatRoutes(
             chat: {
               ...identity,
               ...plan,
+              modelLayers,
               ...(gpuLayers !== undefined && { gpuLayers }),
             },
           });

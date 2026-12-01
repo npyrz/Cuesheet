@@ -97,53 +97,6 @@ describe("snapshot", () => {
     });
     expect(refalls.selectedRunId).toBe("c");
   });
-
-  it("clears a tile still claiming a run the daemon has since finished", () => {
-    // Step 18's done-when in one assertion: restart the daemon mid-run and
-    // the UI must correct itself, not keep animating.
-    const stale = reduce([
-      ev({
-        t: "file",
-        at: AT,
-        runId: "r1",
-        stationId: "opus",
-        path: "src/x.ts",
-        op: "write",
-      }),
-    ]);
-    expect(stale.stationActivity["opus"]?.status).toBe("working");
-
-    const resynced = deskReducer(stale, {
-      type: "snapshot",
-      runs: [run({ id: "r1", status: "interrupted" })],
-    });
-    expect(resynced.stationActivity["opus"]).toBeUndefined();
-  });
-
-  it("keeps tiles lit for a run that is genuinely still running", () => {
-    const state = reduce([
-      {
-        type: "snapshot",
-        runs: [run({ id: "r1", status: "running", stationIds: ["opus"] })],
-      },
-    ]);
-    expect(state.stationActivity["opus"]?.status).toBe("working");
-    // But it does not invent a current file it never saw.
-    expect(state.stationActivity["opus"]?.currentFile).toBeUndefined();
-  });
-
-  it("gives a Station claimed by two live runs to the newer one", () => {
-    const state = reduce([
-      {
-        type: "snapshot",
-        runs: [
-          run({ id: "b", status: "running", stationIds: ["opus"] }),
-          run({ id: "a", status: "running", stationIds: ["opus"] }),
-        ],
-      },
-    ]);
-    expect(state.stationActivity["opus"]?.runId).toBe("b");
-  });
 });
 
 describe("buffered events flushed after a snapshot", () => {
@@ -167,7 +120,7 @@ describe("buffered events flushed after a snapshot", () => {
     ]);
 
     expect(state.runs[0]?.status).toBe("running");
-    expect(state.stationActivity["opus"]?.currentFile).toBe("src/limit.ts");
+    expect(state.events.r1).toEqual(buffered);
   });
 });
 
@@ -187,13 +140,12 @@ describe("status events", () => {
     expect(state.selectedRunId).toBe("r1");
   });
 
-  it("releases tiles on stopped, which arrives without a done event", () => {
+  it("records a stop that arrives without a done event", () => {
     const state = reduce([
       ev({ t: "text", at: AT, runId: "r1", stationId: "opus", chunk: "..." }),
       ev({ t: "status", at: AT, runId: "r1", status: "stopped" }),
     ]);
-    expect(state.stationActivity["opus"]?.status).toBe("idle");
-    expect(state.stationActivity["opus"]?.endedAt).toBe(AT);
+    expect(state.runs[0]?.status).toBe("stopped");
   });
 
   it("creates a placeholder for a run started by another client", () => {
@@ -222,77 +174,8 @@ describe("status events", () => {
   });
 });
 
-describe("station activity", () => {
-  it("tracks the current file from file events", () => {
-    const state = reduce([
-      ev({
-        t: "file",
-        at: AT,
-        runId: "r1",
-        stationId: "opus",
-        path: "src/a.ts",
-        op: "read",
-      }),
-      ev({
-        t: "file",
-        at: AT,
-        runId: "r1",
-        stationId: "opus",
-        path: "src/b.ts",
-        op: "write",
-      }),
-    ]);
-    expect(state.stationActivity["opus"]?.currentFile).toBe("src/b.ts");
-  });
-
-  it("keeps the last non-blank text as the activity line", () => {
-    const state = reduce([
-      ev({
-        t: "text",
-        at: AT,
-        runId: "r1",
-        stationId: "opus",
-        chunk: "reading",
-      }),
-      ev({ t: "text", at: AT, runId: "r1", stationId: "opus", chunk: "   \n" }),
-    ]);
-    expect(state.stationActivity["opus"]?.lastText).toBe("reading");
-  });
-
-  it("resets a tile when a newer run picks the Station up", () => {
-    const state = reduce([
-      ev({
-        t: "file",
-        at: AT,
-        runId: "r1",
-        stationId: "opus",
-        path: "old.ts",
-        op: "write",
-      }),
-      ev({
-        t: "cost",
-        at: AT,
-        runId: "r1",
-        stationId: "opus",
-        tokensIn: 10,
-        tokensOut: 5,
-        usd: 0.5,
-      }),
-      ev({
-        t: "text",
-        at: AT,
-        runId: "r2",
-        stationId: "opus",
-        chunk: "new run",
-      }),
-    ]);
-    const activity = state.stationActivity["opus"];
-    expect(activity?.runId).toBe("r2");
-    expect(activity?.currentFile).toBeUndefined();
-    expect(activity?.cost).toEqual({ tokensIn: 0, tokensOut: 0 });
-  });
-
-  it("marks tiles standby and records the ask", () => {
+describe("standby events", () => {
+  it("records the standby question", () => {
     const state = reduce([
       ev({ t: "text", at: AT, runId: "r1", stationId: "opus", chunk: "..." }),
       ev({
@@ -303,7 +186,6 @@ describe("station activity", () => {
         ask: "write outside the leash?",
       }),
     ]);
-    expect(state.stationActivity["opus"]?.status).toBe("standby");
     expect(state.standbys.map((s) => s.ask)).toEqual([
       "write outside the leash?",
     ]);
@@ -323,7 +205,7 @@ describe("station activity", () => {
 });
 
 describe("cost", () => {
-  it("accumulates onto both the tile and the run", () => {
+  it("accumulates token costs on the run", () => {
     const state = reduce([
       { type: "snapshot", runs: [run({ id: "r1" })] },
       ev({
@@ -350,7 +232,6 @@ describe("cost", () => {
     // Summed as raw floats and rounded only at display time, so this is
     // 0.8400000000000001 and that is the correct thing for it to be.
     expect(state.runs[0]?.cost.usd).toBeCloseTo(0.84, 10);
-    expect(state.stationActivity["opus"]?.cost.tokensIn).toBe(150);
   });
 
   it("leaves usd absent when the harness cannot price it", () => {
@@ -372,7 +253,7 @@ describe("cost", () => {
 });
 
 describe("done and error", () => {
-  it("lands the result, the totals, and idles the tiles", () => {
+  it("lands the result and final totals", () => {
     const state = reduce([
       { type: "snapshot", runs: [run({ id: "r1", status: "running" })] },
       ev({ t: "text", at: AT, runId: "r1", stationId: "opus", chunk: "go" }),
@@ -383,10 +264,9 @@ describe("done and error", () => {
     expect(finished?.finishedAt).toBe(AT);
     expect(finished?.result?.diff?.filesChanged).toBe(6);
     expect(finished?.cost.usd).toBe(0.84);
-    expect(state.stationActivity["opus"]?.status).toBe("idle");
   });
 
-  it("marks the tile failed when the run failed", () => {
+  it("records a failed terminal status", () => {
     const state = reduce([
       ev({ t: "text", at: AT, runId: "r1", stationId: "opus", chunk: "go" }),
       ev({
@@ -396,7 +276,7 @@ describe("done and error", () => {
         result: { ...RESULT, status: "failed" },
       }),
     ]);
-    expect(state.stationActivity["opus"]?.status).toBe("failed");
+    expect(state.runs[0]?.status).toBe("failed");
   });
 
   it("records an error event on the run and in the header", () => {
@@ -451,14 +331,10 @@ describe("run-detail", () => {
     // The log pane gets everything — it reads `events`, which is replaced
     // wholesale either way.
     expect(state.events["r1"]).toHaveLength(2);
-    // But a finished run lights no tiles. This used to fold, which put the
-    // last file a dead run touched onto a Station that is doing nothing, and
-    // disagreed with `snapshot` — where `activityFromRuns` has always skipped
-    // terminal runs for exactly that reason.
-    expect(state.stationActivity["opus"]).toBeUndefined();
+    expect(state.runs[0]?.status).toBe("done");
   });
 
-  it("still folds a run that is genuinely still going", () => {
+  it("loads the terminal log of a live run", () => {
     // The case folding exists for: opening a live run has to show what its
     // Stations are doing right now.
     const events: RunEvent[] = [
@@ -482,8 +358,7 @@ describe("run-detail", () => {
       },
     ]);
 
-    expect(state.stationActivity["opus"]?.currentFile).toBe("src/x.ts");
-    expect(state.stationActivity["opus"]?.status).toBe("working");
+    expect(state.events.r1).toEqual(events);
   });
 
   it("does not re-open a standby belonging to a run that has ended", () => {
@@ -670,7 +545,6 @@ describe("switching projects", () => {
     const before = busy();
     expect(before.runs).toHaveLength(1);
     expect(before.standbys).toHaveLength(1);
-    expect(Object.keys(before.stationActivity)).toEqual(["opus"]);
 
     const after = deskReducer(before, { type: "project", projectId: "beta" });
 
@@ -686,7 +560,6 @@ describe("switching projects", () => {
   it("drops a standby that belongs to the project being left", () => {
     const after = deskReducer(busy(), { type: "project", projectId: "beta" });
     expect(after.standbys).toEqual([]);
-    expect(after.stationActivity).toEqual({});
     expect(after.selectedRunId).toBeNull();
   });
 

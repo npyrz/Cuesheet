@@ -47,11 +47,10 @@ export function MemoryInbox(): React.JSX.Element {
   };
 
   return (
-    <main className="memory-inbox" id="work" tabIndex={-1}>
+    <div className="memory-inbox">
       <header className="memory-head">
         <div>
-          <h1 className="project-title">Memory inbox</h1>
-          <p className="project-where">
+          <p className="memory-intro">
             Agent captures stay here until you approve, edit, or discard them.
           </p>
         </div>
@@ -101,7 +100,7 @@ export function MemoryInbox(): React.JSX.Element {
           ))}
         </ul>
       )}
-    </main>
+    </div>
   );
 }
 

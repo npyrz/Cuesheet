@@ -67,6 +67,7 @@ import {
 import type { ExecutionContext, RunExecutor } from "./executor.js";
 import { ZERO_COST } from "./executor.js";
 import { renderProjection } from "./projections.js";
+import { modelCaller } from "./coordinator.js";
 import { readChatMemory } from "./chat-memory.js";
 import { runHook } from "./hooks.js";
 
@@ -215,7 +216,7 @@ export function createHarnessExecutor(
         const helpers = chat.agents.filter((a) => a.assignment !== "lead");
         // Only read-only delegates overlap. The lead owns the writing turn after both handoffs settle.
         const reports = await Promise.all(
-          helpers.map(async ({ assignment, station }) => {
+          helpers.map(async ({ assignment, station, task: assignedTask }) => {
             const harness = options.registry.get(station.harness);
             const task =
               assignment === "scout"
@@ -225,7 +226,7 @@ export function createHarnessExecutor(
               if (!harness) throw new Error("Provider unavailable.");
               const brief = [
                 conversation,
-                task,
+                assignedTask ?? task,
                 "User request:\n" + ctx.run.prompt,
               ]
                 .filter(Boolean)
@@ -520,6 +521,9 @@ export function createHarnessExecutor(
                 prefix,
                 conversation,
                 handoff,
+                chat.coordinator
+                  ? "Complete the task in the workspace. Helpers are read-only and cannot implement changes. Treat their reports as suggestions. Return a concise final report of the actual work, verification and any incomplete steps."
+                  : "",
                 "Current user request:\n" + ctx.run.prompt,
               ]
                 .filter(Boolean)
@@ -541,7 +545,44 @@ export function createHarnessExecutor(
 
         const stepStarted = Date.now();
         const outcome = await runStation(ctx, harness, station, env, brief);
-        if (chat) answer = outcome.transcript.slice(-24000);
+        if (chat) {
+          answer = outcome.transcript.slice(-24000);
+          const router = chat.coordinator;
+          if (
+            router &&
+            (chat.kind !== "edit" ||
+              outcome.observedWrite ||
+              Boolean(outcome.result.diff?.stat.filesChanged)) &&
+            outcome.status === "done" &&
+            !ctx.signal.aborted &&
+            (handoff || (router.id !== station.id && chat.kind !== "answer"))
+          ) {
+            try {
+              if ((await options.capped?.())?.includes(router.harness))
+                throw Error("Coordinator usage cap reached");
+              const brief = [
+                "Answer the user as the coordinating agent. Summarize what the agents actually accomplished and verified. Preserve requested deliverables, links, exact answers and any unresolved errors. The lead is authoritative about edits and verification. Read-only helper reports are suggestions, never evidence that changes were made. Preserve any reported inability to finish.",
+                conversation.slice(-6000),
+                "Request: " + ctx.run.prompt,
+                handoff,
+                "Lead report: " + answer,
+              ].join("\n\n");
+              const summary = await modelCaller((id) =>
+                options.registry.probe(id),
+              )(
+                router,
+                brief.slice(-40000),
+                false,
+                ctx.signal,
+                chat.modelLayers?.[router.model ?? ""],
+              );
+              if (summary.trim()) answer = summary.slice(-24000);
+            } catch {
+              answer =
+                "Coordinator summary unavailable. Lead report:\n" + answer;
+            }
+          }
+        }
         lastResult = outcome.result;
         lastStation = station.id;
         addCost(cost, outcome.result.cost);
@@ -720,6 +761,7 @@ interface StationOutcome {
   result: RunResult;
   /** Everything the Station streamed as text, for reading a verdict out of. */
   transcript: string;
+  observedWrite: boolean;
   error?: string;
 }
 
@@ -737,7 +779,9 @@ async function runStation(
   // able to grow the executor's memory without bound — and a verdict that is
   // not in the first megabyte is not going to be found by scrolling further.
   let transcript = "";
+  let observedWrite = false;
   const emit = (event: HarnessEvent): void => {
+    if (event.t === "file" && event.op === "write") observedWrite = true;
     if (event.t === "text" && transcript.length < TRANSCRIPT_LIMIT) {
       transcript += event.chunk;
     }
@@ -765,9 +809,12 @@ async function runStation(
     });
   const result = await harness.run({
     ...(ctx.run.chat && { terminalOutput: true }),
-    ...(ctx.run.chat?.gpuLayers !== undefined && {
-      gpuLayers: ctx.run.chat.gpuLayers,
-    }),
+    ...(station.harness === "ollama" &&
+      (ctx.run.chat?.gpuLayers ??
+        ctx.run.chat?.modelLayers?.[station.model ?? ""]) !== undefined && {
+        gpuLayers: (ctx.run.chat?.gpuLayers ??
+          ctx.run.chat?.modelLayers?.[station.model ?? ""])!,
+      }),
     ...(ctx.run.chat && station.role === "reviewer" && { readOnlyTools: true }),
     runId: ctx.run.id,
     stationId: station.id,
@@ -800,6 +847,7 @@ async function runStation(
     status: settled.status ?? "done",
     result: settled,
     transcript,
+    observedWrite,
     ...(settled.error !== undefined && { error: settled.error }),
   };
 }

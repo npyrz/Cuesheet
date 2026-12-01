@@ -23,7 +23,6 @@ flowchart TB
     Desk[React Desk - current]
     Electron[Electron shell - current]
     CLI[CLI - planned]
-    Phone[Phone client - planned]
     Daemon[cuesheetd HTTP and WebSocket API]
     Runtime[Per-project runtime]
     Harnesses[Harness registry and adapters]
@@ -35,7 +34,6 @@ flowchart TB
     Electron --> Desk
     Desk --> Daemon
     CLI -.-> Daemon
-    Phone -.-> Daemon
     Daemon --> Runtime
     Runtime --> Stores
     Runtime --> Harnesses

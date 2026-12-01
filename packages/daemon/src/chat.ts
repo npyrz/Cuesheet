@@ -6,6 +6,7 @@ import {
   type Run,
   type Station,
 } from "@cuesheet/core";
+import { allHarnessSetup } from "@cuesheet/core/setup";
 import type { RunStore } from "./store.js";
 
 export class ChatError extends Error {
@@ -25,25 +26,34 @@ export function chatModels(
   const available = new Map(
     probes.filter((p) => p.installed && p.authed).map((p) => [p.harness, p]),
   );
+  const supported = allHarnessSetup().map((provider) => provider.id);
   const seats: Station[] = configured
     .filter((s) => {
       const p = available.get(s.harness);
       return (
+        supported.includes(s.harness) &&
+        s.role !== "caller" &&
         p &&
         (s.harness !== "ollama" || (s.model && p.models?.includes(s.model)))
       );
     })
     .map((s) => ({ ...s, workspace: s.workspace ?? root }));
-  for (const harness of ["codex", "claude-code", "ollama"]) {
+  for (const harness of supported) {
     const p = available.get(harness);
-    if (!p || configured.some((s) => s.harness === harness)) continue;
+    if (
+      !p ||
+      (harness !== "ollama" && configured.some((s) => s.harness === harness))
+    )
+      continue;
     if (harness === "ollama") {
       // Small local jobs should not page in the largest model just because its name sorts first.
       const bySize = [...(p.models ?? [])].sort(
         (a, b) =>
           (p.modelBytes?.[a] ?? Infinity) - (p.modelBytes?.[b] ?? Infinity),
       );
-      for (const model of bySize)
+      for (const model of bySize.filter(
+        (m) => !seats.some((s) => s.harness === "ollama" && s.model === m),
+      ))
         seats.push({
           id: "ollama/" + model,
           harness,

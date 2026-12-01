@@ -34,12 +34,6 @@ async function main(): Promise<void> {
       diagnostics,
       updates,
       ...harnessRuntime(),
-      pocket: {
-        uiDir: nodePath.resolve(
-          nodePath.dirname(fileURLToPath(import.meta.url)),
-          "../../ui/dist",
-        ),
-      },
     });
     void updates.check();
     const timer = setInterval(() => void updates.check(), 4 * 60 * 60 * 1000);
