@@ -169,6 +169,13 @@ export interface RunContext {
   gpuLayers?: number;
   readOnlyTools?: boolean;
   terminalOutput?: boolean;
+  /** Attached image files, for CLIs that take images as input (Codex `--image`). */
+  images?: readonly string[];
+  /**
+   * The user opted this turn out of the CLI's workspace sandbox. Only ever
+   * set for a chat lead, per turn, from an explicit choice in the Desk.
+   */
+  fullAccess?: boolean;
   runId: RunId;
   /** The Station this invocation is acting as. */
   stationId: string;

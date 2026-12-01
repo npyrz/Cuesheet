@@ -192,6 +192,11 @@ export async function chooseTeam(
   eligible: Station[],
   ask: AskModel,
   gpu: (s: Station) => Promise<number | undefined>,
+  /**
+   * A full-access turn: the user wants something *done* (often outside the
+   * repo), so the lead must be a CLI that can act, whatever the router says.
+   */
+  needsTools = false,
 ): Promise<ChatPlan> {
   if (!eligible.length)
     throw new ChatError(
@@ -282,10 +287,20 @@ export async function chooseTeam(
       const blind =
         (asked === "inspect" || (asked === "edit" && !requestsEdit)) &&
         eligible.every((s) => s.harness === "ollama");
-      const kind = blind ? "answer" : asked;
+      const kind = needsTools ? "edit" : blind ? "answer" : asked;
+      // An attached image needs a lead that can look at it. Enforced here, not
+      // left to the router: a 2 GB coordinator reads "[Attached: x.png
+      // (image/png)]" and still picks itself. Only when a seat that can see
+      // exists — with local models alone, the local lead says it cannot.
+      const blindToImages = (s: Station) =>
+        s.harness === "ollama" &&
+        /\(image\//.test(prompt) &&
+        eligible.some((e) => e.harness !== "ollama");
       const canLead = (s: Station) =>
-        kind === "answer" ||
-        (s.harness !== "ollama" && (kind !== "edit" || s.role === "engineer"));
+        !blindToImages(s) &&
+        (kind === "answer" ||
+          (s.harness !== "ollama" &&
+            (kind !== "edit" || s.role === "engineer")));
       const lead =
         eligible[plan.lead] && canLead(eligible[plan.lead]!)
           ? eligible[plan.lead]

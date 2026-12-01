@@ -163,7 +163,15 @@ export function createClaudeCodeHarness(
 
     async run(ctx: RunContext): Promise<RunResult> {
       const binPath = (await which(bin)) ?? bin;
-      const args = buildArgs(ctx.station, options.permissionMode);
+      // `bypassPermissions` only for a turn the user explicitly opened up —
+      // never a default, never a config value. Without it a headless run has
+      // no one to answer "may I run this?" and anything outside the
+      // workspace simply fails, which is the right default and the wrong
+      // answer when the user asked for exactly that.
+      const args = buildArgs(
+        ctx.station,
+        ctx.fullAccess ? "bypassPermissions" : options.permissionMode,
+      );
       if (ctx.readOnlyTools)
         args.push("--tools", "Read,Grep,Glob", "--strict-mcp-config");
 

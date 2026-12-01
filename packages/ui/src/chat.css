@@ -1210,6 +1210,226 @@
     0 0 0 1px color-mix(in srgb, var(--ok) 25%, transparent),
     0 0 18px color-mix(in srgb, var(--ok) 8%, transparent);
 }
+/* ── Agents panel hidden: the chat takes the width ───────────────────── */
+
+.chat-desk[data-agents="hidden"] {
+  grid-template-columns: clamp(200px, 16vw, 252px) minmax(0, 1fr);
+}
+.chat-desk .agents-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin-left: auto;
+  padding: var(--space-1) var(--space-5);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font: var(--text-xs) / 1.6 var(--mono);
+}
+.chat-desk .agents-toggle .signal {
+  margin: 0;
+}
+
+/* ── Agent windows ───────────────────────────────────────────────────── */
+
+.term-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  height: 100%;
+}
+.term-stack .term-grid {
+  flex: 1;
+  min-height: 0;
+  height: auto;
+  grid-auto-rows: unset;
+}
+.term-restore {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: var(--space-2) var(--space-4);
+  border: 1px dashed var(--line);
+  border-radius: var(--radius-sm);
+  color: var(--dim);
+  font: var(--text-xs) / 1.6 var(--mono);
+}
+.chat-desk .term-restore button {
+  padding: 0 var(--space-3);
+  color: var(--accent);
+}
+.term > header {
+  user-select: none;
+}
+.term-controls {
+  display: inline-flex;
+  margin-left: var(--space-3);
+  gap: var(--space-1);
+}
+.chat-desk .term-controls button {
+  width: 20px;
+  height: 18px;
+  padding: 0;
+  border-radius: var(--radius-sm);
+  color: var(--dim);
+  font: var(--text-xs) / 1 var(--mono);
+}
+.chat-desk .term-controls button:hover {
+  background: var(--line);
+  color: var(--text);
+}
+.chat-desk .term-controls button:last-child:hover {
+  background: color-mix(in srgb, var(--bad) 30%, transparent);
+}
+.term[data-window="min"] > header {
+  border-bottom: 0;
+}
+
+/* ── Routing card ────────────────────────────────────────────────────── */
+
+.route-card {
+  margin-top: var(--space-2);
+  padding: var(--space-4) var(--space-5);
+  background: color-mix(in srgb, var(--accent) 5%, var(--panel));
+  border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--line));
+  border-radius: var(--radius-sm);
+  font: var(--text-xs) / 1.65 var(--mono);
+}
+.route-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-4);
+  color: var(--muted);
+}
+.route-head b {
+  color: var(--accent);
+  font-weight: 600;
+}
+.route-spin {
+  color: var(--accent);
+  width: 1.2ch;
+}
+.route-roster {
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  list-style: none;
+}
+.route-roster li {
+  display: flex;
+  gap: var(--space-3);
+  color: var(--dim);
+  transition: color 120ms;
+}
+.route-roster li span {
+  width: 1.2ch;
+  color: var(--accent);
+}
+.route-roster li small {
+  margin-left: auto;
+  font-size: var(--text-2xs);
+}
+.route-roster li[data-scan] {
+  color: var(--text);
+  text-shadow: 0 0 10px color-mix(in srgb, var(--accent) 60%, transparent);
+}
+.route-line {
+  display: grid;
+  grid-template-columns: 8ch 1fr;
+  gap: var(--space-4);
+}
+.route-key {
+  color: var(--dim);
+}
+.route-value {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.route-line[data-tone="lead"] .route-value {
+  color: var(--accent);
+}
+.route-line[data-tone="helper"] .route-value {
+  color: var(--info);
+}
+.route-line[data-tone="reason"] .route-value {
+  color: var(--text);
+  font-family: var(--sans);
+}
+.route-caret {
+  display: inline-block;
+  width: 0.6ch;
+  height: 1em;
+  margin-left: 1px;
+  vertical-align: text-bottom;
+  background: var(--accent);
+  animation: pulse 0.8s steps(2) infinite;
+}
+
+.route-line[data-tone="warn"] .route-value {
+  color: var(--warn);
+}
+.chat-desk .access-toggle {
+  padding: var(--space-1) var(--space-4);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font: var(--text-xs) / 1.6 var(--mono);
+}
+.chat-desk .access-toggle[aria-pressed="true"] {
+  border-color: var(--warn);
+  color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 10%, transparent);
+}
+
+/* ── Turn footer, suggestions ────────────────────────────────────────── */
+
+.turn-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--space-5);
+  margin-top: var(--space-4);
+  color: var(--dim);
+  font: var(--text-xs) / 1.6 var(--mono);
+}
+.chat-desk .turn-meta button {
+  padding: 0 var(--space-4);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font: inherit;
+}
+.chat-desk .turn-meta button:hover {
+  border-color: var(--accent);
+  color: var(--text);
+}
+.diff-chip ins {
+  color: var(--ok);
+  text-decoration: none;
+}
+.diff-chip del {
+  color: var(--bad);
+  text-decoration: none;
+}
+.suggestions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-4);
+  margin-top: var(--space-8);
+}
+.chat-desk .suggestions button {
+  padding: var(--space-5) var(--space-6);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--muted);
+  text-align: left;
+  line-height: var(--leading-tight);
+}
+.chat-desk .suggestions button:hover {
+  border-color: var(--accent);
+  color: var(--text);
+  background: var(--panel-2);
+}
+.welcome {
+  max-width: 58ch;
+}
 /* ── Narrow windows ───────────────────────────────────────────────────── */
 
 @media (max-width: 1100px) {

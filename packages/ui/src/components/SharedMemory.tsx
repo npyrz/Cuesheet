@@ -15,12 +15,14 @@ export function SharedMemory({
   const [revision, setRevision] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [sources, setSources] = useState<string[]>([]);
   useEffect(() => {
     let live = true;
     void fetchChatMemory(project)
       .then((v) => {
         if (live) {
-          setText(v.text);
+          setText(v.text || (v.imported?.text ?? ""));
+          setSources(v.text ? [] : (v.imported?.sources ?? []));
           setRevision(v.revision);
         }
       })
@@ -47,6 +49,13 @@ export function SharedMemory({
             Every lead and subagent receives these project notes at the start of
             a chat turn.
           </p>
+          {sources.length > 0 && (
+            <p className="memory-imported">
+              No Cuesheet memory yet. Agents are already reading{" "}
+              {sources.join(", ")}; it is shown below. Save to keep it as
+              CUESHEET.md and edit it here from now on.
+            </p>
+          )}
           <textarea
             id="shared-notes"
             rows={12}

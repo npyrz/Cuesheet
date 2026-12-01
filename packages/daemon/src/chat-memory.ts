@@ -1,4 +1,11 @@
-import { open, lstat, writeFile, rename, unlink } from "node:fs/promises";
+import {
+  open,
+  lstat,
+  readFile,
+  writeFile,
+  rename,
+  unlink,
+} from "node:fs/promises";
 import { join } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { ChatError } from "./chat.js";
@@ -53,4 +60,105 @@ export async function saveChatMemory(
     editing.delete(root);
     await unlink(temp).catch(() => undefined);
   }
+}
+
+/**
+ * Context a project already carries for other agents, in the order it is
+ * trusted. A project moved into Cuesheet from Claude Code or Codex has its
+ * conventions in `CLAUDE.md` / `AGENTS.md`; reading those means the first
+ * turn starts informed instead of from nothing. `CLAUDE.local.md` is left
+ * out on purpose: it is personal and usually gitignored.
+ */
+export const CONTEXT_FILES = [
+  "AGENTS.md",
+  "CLAUDE.md",
+  ".claude/CLAUDE.md",
+  "GEMINI.md",
+  ".github/copilot-instructions.md",
+  ".cursorrules",
+] as const;
+const PER_FILE = 12 * 1024;
+const TOTAL = 16 * 1024;
+
+export interface ProjectContext {
+  text: string;
+  /** Where `text` came from: `CUESHEET.md`, the imported files, or nothing. */
+  sources: string[];
+  /** No memory and no context file: the first turn should build the notes. */
+  fresh: boolean;
+}
+
+async function readSmall(root: string, rel: string): Promise<string | null> {
+  try {
+    const st = await lstat(join(root, rel));
+    if (!st.isFile()) return null;
+    const text = await readFile(join(root, rel), "utf8");
+    return text.trim() ? text.slice(0, PER_FILE) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * What agents should know about this project before a turn.
+ *
+ * `CUESHEET.md` when it has anything in it; otherwise the agent context files
+ * above, labelled by source; otherwise the README, which at least names the
+ * project. Read every turn rather than copied once, so an edit to `AGENTS.md`
+ * reaches the next turn — nothing is written to the user's repository here.
+ */
+export async function projectContext(root: string): Promise<ProjectContext> {
+  const memory = await readChatMemory(root).catch(() => ({ text: "" }));
+  if (memory.text.trim())
+    return { text: memory.text, sources: ["CUESHEET.md"], fresh: false };
+  const parts: string[] = [];
+  const sources: string[] = [];
+  let left = TOTAL;
+  for (const rel of CONTEXT_FILES) {
+    if (left <= 0) break;
+    const text = await readSmall(root, rel);
+    if (!text) continue;
+    const shown = text.slice(0, left);
+    left -= shown.length;
+    parts.push(`## From ${rel}\n${shown}`);
+    sources.push(rel);
+  }
+  if (!sources.length) {
+    const readme = await readSmall(root, "README.md");
+    if (readme) {
+      parts.push(`## From README.md\n${readme.slice(0, 6000)}`);
+      sources.push("README.md");
+    }
+  }
+  return {
+    text: parts.join("\n\n"),
+    sources,
+    // A README alone does not describe how to work in the project, so the
+    // first turn still builds notes; it just starts from the README.
+    fresh: !sources.some((s) => s !== "README.md"),
+  };
+}
+
+/** The `## Project notes` section a first-turn lead was asked to end with. */
+export function extractNotes(report: string): string | null {
+  const m = /^#{1,3}\s*Project notes\s*$/im.exec(report);
+  if (!m) return null;
+  const rest = report.slice(m.index + m[0].length);
+  const end = /^#{1,2}\s+\S/m.exec(rest);
+  const body = (end ? rest.slice(0, end.index) : rest).trim();
+  return body.length >= 40 ? body.slice(0, 16 * 1024) : null;
+}
+
+/** Writes first notes only when `CUESHEET.md` does not exist yet. */
+export async function seedChatMemory(root: string, notes: string) {
+  const text =
+    "# Project notes\n\n" +
+    "<!-- Written by Cuesheet from the first agent turn. Edit freely. -->\n\n" +
+    notes.trim() +
+    "\n";
+  await writeFile(join(root, "CUESHEET.md"), text, { flag: "wx" }).catch(
+    (e: NodeJS.ErrnoException) => {
+      if (e.code !== "EEXIST") throw e;
+    },
+  );
 }

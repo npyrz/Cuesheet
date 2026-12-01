@@ -64,12 +64,13 @@ import {
   type StationCost,
   type Verdict,
 } from "@cuesheet/core";
+import { readFile } from "node:fs/promises";
 import type { ChatAttachment } from "@cuesheet/core";
 import type { ExecutionContext, RunExecutor } from "./executor.js";
 import { ZERO_COST } from "./executor.js";
 import { renderProjection } from "./projections.js";
 import { modelCaller } from "./coordinator.js";
-import { readChatMemory } from "./chat-memory.js";
+import { extractNotes, projectContext, seedChatMemory } from "./chat-memory.js";
 import { runHook } from "./hooks.js";
 
 export interface HarnessExecutorOptions {
@@ -131,12 +132,16 @@ export function createHarnessExecutor(
       : planSteps(loaded, ctx.run);
     const facts =
       chat && options.memoryFacts ? await options.memoryFacts() : [];
-    const notes =
+    const context =
       chat && options.projectRoot
-        ? (await readChatMemory(options.projectRoot)).text
-        : "";
+        ? await projectContext(options.projectRoot)
+        : null;
+    const notes = context?.text ?? "";
     const conversation = [
-      notes && "# CUESHEET.md\n" + notes,
+      notes &&
+        (context?.sources[0] === "CUESHEET.md"
+          ? "# CUESHEET.md (project memory)\n" + notes
+          : "# Project context (imported, no Cuesheet memory yet)\n" + notes),
       facts.length ? renderProjection(facts) : "",
       ctx.history && "# Earlier chat turns\n" + ctx.history,
     ]
@@ -228,6 +233,7 @@ export function createHarnessExecutor(
               const brief = [
                 conversation,
                 assignedTask ?? task,
+                await attachmentBrief(chat.attachments, station),
                 "User request:\n" + ctx.run.prompt,
               ]
                 .filter(Boolean)
@@ -525,7 +531,10 @@ export function createHarnessExecutor(
                 chat.coordinator
                   ? "Complete the task in the workspace. Helpers are read-only and cannot implement changes. Treat their reports as suggestions. Return a concise final report of the actual work, verification and any incomplete steps."
                   : "",
-                attachmentNote(chat.attachments),
+                await attachmentBrief(chat.attachments, station),
+                context?.fresh && station.harness !== "ollama"
+                  ? FIRST_TURN_NOTES
+                  : "",
                 "Current user request:\n" + ctx.run.prompt,
               ]
                 .filter(Boolean)
@@ -549,6 +558,18 @@ export function createHarnessExecutor(
         const outcome = await runStation(ctx, harness, station, env, brief);
         if (chat) {
           answer = outcome.transcript.slice(-24000);
+          if (
+            context?.fresh &&
+            options.projectRoot &&
+            station.harness !== "ollama" &&
+            outcome.status === "done"
+          ) {
+            const seeded = extractNotes(outcome.transcript);
+            if (seeded)
+              await seedChatMemory(options.projectRoot, seeded).catch(
+                () => undefined,
+              );
+          }
           const router = chat.coordinator;
           // A local router does not rewrite a cloud lead's report: the lead
           // already read the helpers' findings, and a 2 GB model paraphrasing
@@ -823,6 +844,16 @@ async function runStation(
           ctx.run.chat?.modelLayers?.[station.model ?? ""])!,
       }),
     ...(ctx.run.chat && station.role === "reviewer" && { readOnlyTools: true }),
+    // The lead only, and only an engineer seat: helpers stay read-only even
+    // on a full-access turn, since nothing they find needs a system change.
+    ...(ctx.run.chat?.access === "full" &&
+      station.role === "engineer" &&
+      !station.id.includes("/") && { fullAccess: true }),
+    ...(ctx.run.chat?.attachments?.some((a) => a.type.startsWith("image/")) && {
+      images: ctx.run.chat.attachments
+        .filter((a) => a.type.startsWith("image/"))
+        .map((a) => a.path),
+    }),
     runId: ctx.run.id,
     stationId: station.id,
     station,
@@ -1096,24 +1127,62 @@ function gateInput(
 }
 
 /**
- * The attached files, as paths the agent can read.
- *
- * Paths and not contents: the CLIs read files with their own tools (Claude
- * Code views an image through `Read`), and inlining bytes would push a binary
- * through the brief budget. Said plainly that these are the user's own files,
- * because without that an agent may treat an unfamiliar path as something it
- * should go looking for rather than something it was handed.
+ * Asked of the first cloud lead in a project with no memory and no agent
+ * context file: the turn that has to explore anyway writes down what it found,
+ * and `seedChatMemory` keeps it as `CUESHEET.md` for every later turn.
  */
-function attachmentNote(files: readonly ChatAttachment[] | undefined): string {
-  if (!files?.length) return "";
-  return [
-    "The user attached these files to this request. Read them from disk as needed:",
-    ...files.map(
-      (f) => `- ${f.path} (${f.name}, ${f.type}, ${formatBytes(f.size)})`,
-    ),
-  ].join("\n");
-}
+const FIRST_TURN_NOTES =
+  "This project has no notes yet. Before or while doing the task, look at its structure. End your final report with a section headed exactly '## Project notes' of up to 15 bullets: purpose, stack, layout, how to build, test and run, and conventions you observed. Only state what you saw in the files.";
 
+/**
+ * The attached files, in the form this seat can use.
+ *
+ * A CLI seat gets paths: it reads files with its own tools (Claude Code views
+ * an image through `Read`; Codex also gets images on `--image`, see
+ * `runStation`), and inlining bytes would push a binary through the brief
+ * budget. A local Ollama seat has no tools at all, so a path is useless to
+ * it: small text files are inlined instead, and images are named with an
+ * honest "you cannot see this" rather than left for it to guess about.
+ * Said plainly that these are the user's own files, because without that an
+ * agent may treat an unfamiliar path as something to go looking for.
+ */
+async function attachmentBrief(
+  files: readonly ChatAttachment[] | undefined,
+  station: Station,
+): Promise<string> {
+  if (!files?.length) return "";
+  if (station.harness !== "ollama")
+    return [
+      "The user attached these files to this request. Read them from disk as needed:",
+      ...files.map(
+        (f) => `- ${f.path} (${f.name}, ${f.type}, ${formatBytes(f.size)})`,
+      ),
+    ].join("\n");
+  const parts = ["The user attached these files to this request:"];
+  let budget = 24_000;
+  for (const f of files) {
+    if (f.type.startsWith("image/")) {
+      parts.push(
+        `- ${f.name}: an image. You cannot view images; say so if it matters.`,
+      );
+      continue;
+    }
+    const text =
+      budget > 0 && f.size <= 200_000
+        ? await readFile(f.path, "utf8").catch(() => null)
+        : null;
+    if (text === null || text.includes("\0")) {
+      parts.push(`- ${f.name}: ${f.type}, ${formatBytes(f.size)} (not shown).`);
+      continue;
+    }
+    const shown = text.slice(0, Math.min(12_000, budget));
+    budget -= shown.length;
+    parts.push(
+      `--- ${f.name}${shown.length < text.length ? " (truncated)" : ""} ---\n${shown}`,
+    );
+  }
+  return parts.join("\n");
+}
 function overBudget(
   stationId: string,
   brief: string,

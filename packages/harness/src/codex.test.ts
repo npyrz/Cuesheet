@@ -139,6 +139,23 @@ describe("buildArgs", () => {
     expect(buildArgs(station({ model: "gpt-5" }))).toContain("gpt-5");
   });
 
+  it("never reaches full access from a role, only when asked per turn", () => {
+    for (const role of ["engineer", "reviewer", "worker"] as const)
+      expect(buildArgs(station({ role })).join(" ")).not.toContain("danger");
+    expect(buildArgs(station(), "danger-full-access")).toContain(
+      "danger-full-access",
+    );
+  });
+  it("attaches images in the single-value form, keeping stdin last", () => {
+    const args = buildArgs(station(), undefined, [
+      "C:\\up\\a b.png",
+      "/up/c.jpg",
+    ]);
+    expect(args).toContain("--image=C:\\up\\a b.png");
+    expect(args).toContain("--image=/up/c.jpg");
+    expect(args.at(-1)).toBe("-");
+    expect(args).not.toContain("--image");
+  });
   it("maps effort onto Codex's reasoning setting, before the stdin marker", () => {
     expect(buildArgs(station())).not.toContain("-c");
     const args = buildArgs(station({ effort: "max" }));

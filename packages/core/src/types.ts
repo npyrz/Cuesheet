@@ -324,6 +324,13 @@ export interface ChatTurn {
   reason: string;
   coordinator?: Station;
   kind?: "answer" | "inspect" | "edit";
+  /**
+   * `full` when the user opted this one turn out of the workspace sandbox:
+   * the lead runs Claude Code with `bypassPermissions` / Codex with
+   * `danger-full-access`. Absent means sandboxed, the default. Recorded so
+   * the turn says, forever, that it ran unguarded.
+   */
+  access?: "full";
   modelLayers?: Record<string, number>;
   gpuLayers?: number;
 }

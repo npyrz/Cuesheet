@@ -178,7 +178,13 @@ export function createCodexHarness(options: CodexOptions = {}): Harness {
 
     async run(ctx: RunContext): Promise<RunResult> {
       const binPath = (await resolveBin()) ?? bin;
-      const args = buildArgs(ctx.station, options.sandbox);
+      // `danger-full-access` only for a turn the user explicitly opened up;
+      // see `RunContext.fullAccess`. `sandboxFor` still never returns it.
+      const args = buildArgs(
+        ctx.station,
+        ctx.fullAccess ? "danger-full-access" : options.sandbox,
+        ctx.images,
+      );
 
       const state = createCodexState(
         // Resolved through `realpath` for the same reason `claude-code.ts`
@@ -314,11 +320,12 @@ export const codexHarness: Harness = createCodexHarness();
  * `reviewer` "cannot write to the workspace"; `read-only` is what makes that
  * true of the subprocess rather than of a sentence in its prompt.
  *
- * `danger-full-access` is deliberately unreachable, including through
+ * `danger-full-access` is unreachable from config and roles, including through
  * `CodexOptions.sandbox`'s intended use. `claude-code.ts` refused to default
  * to `bypassPermissions` for the same reason — an escape hatch that exists
  * gets used, and this one lifts the guards on everything outside the
- * workspace.
+ * workspace. The one way in is a single chat turn the user explicitly marks
+ * as full access in the Desk (`RunContext.fullAccess`), recorded on the run.
  */
 export function sandboxFor(station: Station): string {
   // `worker` joins the read-only seats, and it is the one of the three the
@@ -348,9 +355,16 @@ export function sandboxFor(station: Station): string {
  * The trailing `-` makes the prompt come from stdin. Without it Codex would
  * want the prompt as an argument, which is the thing this deliberately avoids.
  */
-export function buildArgs(station: Station, sandbox?: string): string[] {
+export function buildArgs(
+  station: Station,
+  sandbox?: string,
+  images: readonly string[] = [],
+): string[] {
   const args = [
     "exec",
+    // `--image=` and never `--image <path>`: the flag is variadic, and in the
+    // spaced form it would also swallow the trailing `-` that means "stdin".
+    ...images.map((path) => "--image=" + path),
     "--json",
     "--skip-git-repo-check",
     "--sandbox",

@@ -681,6 +681,21 @@ the browser Desk's normal surface through the Vite proxy.
 | `POST` | `/api/projects/:id/uploads?name=...` | Body is one file's raw bytes (`application/octet-stream`, 25 MB max). Answers `201 { id, name, size, type }`; the path is never returned. |
 | `POST` | `/api/projects/:id/chat-turns` | `{ "prompt", "parent"?, "attachments"?: [id, ...] }`. At most 8 ids from `uploads`; the daemon resolves them to files under `.cuesheet/uploads/` and lists their paths in each agent's brief. A turn may be attachments only. |
 
+`POST /api/projects/:id/chat-turns` also accepts `"access": "full"`. That one
+turn's lead runs outside the CLI sandbox: Claude Code with
+`--permission-mode bypassPermissions` and Codex with `--sandbox
+danger-full-access`. Helpers stay read-only. The turn records `access: "full"`,
+and the Desk's toggle switches itself off after each send. No config key,
+role or default reaches these modes.
+
+Project memory is `CUESHEET.md`. Until it exists, every turn reads the
+project's own agent context (`AGENTS.md`, `CLAUDE.md`, `.claude/CLAUDE.md`,
+`GEMINI.md`, `.github/copilot-instructions.md`, `.cursorrules`), or the README
+if there is none, and `GET /chat-memory` returns it as `imported`. Nothing is
+written to the repository for that. A project with no agent context asks its
+first cloud lead to end with a `## Project notes` section, which becomes
+`CUESHEET.md` only if that file does not exist.
+
 Git writes only touch paths `git status` reported, run one at a time per
 repository, and use `--literal-pathspecs`. There is no force push, reset,
 rebase or branch delete. The commit-message model is a pulled coder model if

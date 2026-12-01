@@ -21,7 +21,7 @@ The current source is building toward `v0.5.0-beta`; it is not a beta release ye
 | Area | Current source |
 |---|---|
 | Daemon and Desk | Working: HTTP/WebSocket daemon, Electron app, React UI, queues, live streams, durable run records in a per-project SQLite store |
-| Chat workspace | Durable project chats, a coordinator that picks the lead, up to two read-only helpers, and each one's model and effort (Claude Code tiers and effort, Codex effort), streamed per-agent terminals, shared project notes, and file or image attachments. Effort flags are unit-tested; a live run with each provider is still pending |
+| Chat workspace | Durable project chats with image and file attachments, a live routing card that shows the coordinator's roster and then its recorded decision (lead, helpers, each model and effort, and why), per-agent terminal windows you can minimize, maximize or close, and per-message opt-in full access. Projects new to Cuesheet start from their own `AGENTS.md`/`CLAUDE.md`. Effort flags are unit-tested; a live run with each provider is still pending |
 | Source control | A git view beside chat: changes with per-file diffs, history, branches, fetch/pull/push, publishing, GitHub pull requests through `gh`, and commit messages drafted by a local Ollama model. No force push or reset |
 | Local hardware | Windows CPU/RAM and NVIDIA GPU telemetry, device offload profiles, and llmfit model recommendations |
 | Harnesses | Claude Code and Codex run real work; Ollama is supported for the `worker` role, with a fixed context window, thinking off, and a no-false-claims system prompt |

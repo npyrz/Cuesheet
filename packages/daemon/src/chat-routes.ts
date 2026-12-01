@@ -21,7 +21,11 @@ import {
   startChatTurn,
 } from "./chat.js";
 import { isRunId } from "./ids.js";
-import { readChatMemory, saveChatMemory } from "./chat-memory.js";
+import {
+  projectContext,
+  readChatMemory,
+  saveChatMemory,
+} from "./chat-memory.js";
 import { readHardware } from "./hardware.js";
 import { MAX_ATTACHMENTS, resolveAttachments } from "./uploads.js";
 
@@ -46,7 +50,19 @@ export function registerChatRoutes(
       const rt = await runtimeFor(req, reply);
       if (!rt) return reply;
       try {
-        if (req.method === "GET") return await readChatMemory(rt.project.root);
+        if (req.method === "GET") {
+          const memory = await readChatMemory(rt.project.root);
+          if (memory.text.trim()) return memory;
+          // Nothing saved yet: offer what the project already says about
+          // itself, so the editor opens pre-filled instead of blank.
+          const found = await projectContext(rt.project.root);
+          return found.sources.length
+            ? {
+                ...memory,
+                imported: { text: found.text, sources: found.sources },
+              }
+            : memory;
+        }
         const { text, revision } = (req.body ?? {}) as Record<string, unknown>;
         if (typeof text !== "string" || typeof revision !== "string")
           return reply
@@ -109,7 +125,8 @@ export function registerChatRoutes(
     const rt = await runtimeFor(req, reply);
     if (!rt) return reply;
     const body = (req.body ?? {}) as Record<string, unknown>;
-    const { parent, model, team, gpuLayers, attachments } = body;
+    const { parent, model, team, gpuLayers, attachments, access } = body;
+    const full = access === "full";
     const validIds =
       attachments === undefined ||
       (Array.isArray(attachments) &&
@@ -126,6 +143,7 @@ export function registerChatRoutes(
     if (
       !validIds ||
       !prompt ||
+      (access !== undefined && access !== "full") ||
       (parent !== undefined && !isRunId(parent)) ||
       (model !== undefined && typeof model !== "string") ||
       (team !== undefined && typeof team !== "boolean") ||
@@ -172,7 +190,7 @@ export function registerChatRoutes(
           }
           const coordinatorContext = ask
             ? await Promise.all([
-                readChatMemory(rt.project.root).then((n) =>
+                projectContext(rt.project.root).then((n) =>
                   n.text.slice(0, 3000),
                 ),
                 projectFacts(rt.project.id).then((f) =>
@@ -198,6 +216,7 @@ export function registerChatRoutes(
                 seats.filter((s) => !capped.includes(s.harness)),
                 ask,
                 gpu,
+                full,
               )
             : planChat(prompt, seats, {
                 team: team ?? true,
@@ -221,6 +240,7 @@ export function registerChatRoutes(
               ...identity,
               ...plan,
               ...(files.length > 0 && { attachments: files }),
+              ...(full && { access: "full" as const }),
               modelLayers,
               ...(gpuLayers !== undefined && { gpuLayers }),
             },

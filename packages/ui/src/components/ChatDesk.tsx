@@ -1,5 +1,6 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ListedProject, Run, RunEvent, Station } from "@cuesheet/core";
+import { request } from "../api/client.js";
 import { isTerminalStatus } from "@cuesheet/core/types";
 import {
   fetchChats,
@@ -14,171 +15,19 @@ import { SharedMemory } from "./SharedMemory.js";
 import { PlanUsage } from "./ProviderSettings.js";
 import { Markdown } from "./Markdown.js";
 import { GitDesk } from "./GitDesk.js";
+import {
+  RoutingDecision,
+  RoutingPending,
+  Terminals,
+  TurnMeta,
+} from "./ChatParts.js";
+import { providerName, seatLabel, SUGGESTIONS } from "../routing.js";
 import "../chat.css";
 
-const label = (id: string) =>
-  id === "codex"
-    ? "Codex"
-    : id === "claude-code"
-      ? "Claude Code"
-      : id === "ollama"
-        ? "Ollama"
-        : id;
 const issue = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const emptyEvents: RunEvent[] = [];
 const time = (s: string) =>
   new Date(s).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-
-function finishLine(input: unknown): string {
-  const { status, error } = (input ?? {}) as {
-    status?: string;
-    error?: string;
-  };
-  return (status ?? "done") + (error ? ": " + error : "") + "\n";
-}
-
-function eventLine(e: RunEvent): string {
-  switch (e.t) {
-    case "text":
-      return e.chunk;
-    case "file":
-      return "\n" + e.op + " " + e.path + "\n";
-    case "tool":
-      if (
-        e.name === "shell" &&
-        typeof e.input === "object" &&
-        e.input &&
-        "command" in e.input
-      )
-        return "\n$ " + String(e.input.command) + "\n";
-      if (
-        e.name === "shell.result" &&
-        typeof e.input === "object" &&
-        e.input &&
-        "output" in e.input
-      )
-        return String(e.input.output) + "\n";
-      if (e.name === "stderr" || e.name === "tool.result")
-        return "\n" + String(e.input) + "\n";
-      return e.name === "agent.started"
-        ? "▶ " +
-            String(
-              (e.input as { model?: string } | undefined)?.model ?? "agent",
-            ) +
-            " started\n"
-        : e.name === "agent.finished"
-          ? "\n■ " + finishLine(e.input)
-          : "\n$ " +
-            e.name +
-            " " +
-            JSON.stringify(e.input)?.slice(0, 1600) +
-            "\n";
-    case "cost":
-      return "";
-    case "verdict":
-      return "\n" + e.verdict.decision + "\n";
-    default:
-      return "";
-  }
-}
-
-/** `opus · high`, or the provider's name when the seat runs its default model. */
-function seatLabel(station: Station): string {
-  return [station.model ?? label(station.harness), station.effort]
-    .filter(Boolean)
-    .join(" · ");
-}
-
-type AgentState = "queued" | "running" | "done" | "failed" | "stopped";
-function agentState(lines: RunEvent[], run: Run): AgentState {
-  const finished = lines.findLast(
-    (e) => e.t === "tool" && e.name === "agent.finished",
-  );
-  if (finished && finished.t === "tool") {
-    const status = (finished.input as { status?: string } | undefined)?.status;
-    return status === "failed" || status === "stopped" ? status : "done";
-  }
-  if (isTerminalStatus(run.status))
-    return run.status === "done"
-      ? "done"
-      : run.status === "failed"
-        ? "failed"
-        : "stopped";
-  return lines.length ? "running" : "queued";
-}
-
-const Terminals = memo(function Terminals({
-  run,
-  events,
-}: {
-  run: Run | undefined;
-  events: RunEvent[];
-}) {
-  const groups = useMemo(() => {
-    const byAgent = new Map<string, RunEvent[]>();
-    for (const e of events)
-      if ("stationId" in e) {
-        let arr = byAgent.get(e.stationId);
-        if (!arr) {
-          arr = [];
-          byAgent.set(e.stationId, arr);
-        }
-        arr.push(e);
-      }
-    return byAgent;
-  }, [events]);
-  if (!run?.chat)
-    return (
-      <div className="no-term">
-        <pre aria-hidden="true">{"$ cuesheet agents\n  (idle)\n\n_"}</pre>
-        <p>No agents running</p>
-        <small>
-          Send a task and the coordinator opens a window here for each agent it
-          assigns: the lead, plus up to two helpers.
-        </small>
-      </div>
-    );
-  return (
-    <div className="term-grid" data-count={run.chat.agents.length}>
-      {run.chat.agents.map(({ station, assignment, task }) => {
-        const lines = groups.get(station.id) ?? emptyEvents;
-        const state = agentState(lines, run);
-        return (
-          <section
-            className="term"
-            data-state={state}
-            data-lead={assignment === "lead" || undefined}
-            key={run.id + station.id}
-          >
-            <header>
-              <i className="signal" />
-              <b>{assignment}</b>
-              <span className="term-model">{seatLabel(station)}</span>
-              <span className="term-state">{state}</span>
-            </header>
-            {task && <p className="term-task"># {task}</p>}
-            <pre
-              tabIndex={0}
-              aria-label={assignment + " terminal"}
-              ref={(node) => {
-                if (node && document.activeElement !== node)
-                  node.scrollTop = node.scrollHeight;
-              }}
-            >
-              {lines.length
-                ? lines.slice(-160).map(eventLine).join("").slice(-16000)
-                : state !== "queued"
-                  ? "no recorded output"
-                  : assignment === "lead" && run.chat!.agents.length > 1
-                    ? "waiting for helpers to report…"
-                    : "queued…"}
-            </pre>
-          </section>
-        );
-      })}
-    </div>
-  );
-});
 let nextFileKey = 0;
 /** A queued file: an image shows itself, anything else shows its name. */
 function PickedChip({
@@ -253,6 +102,26 @@ export function ChatDesk({ desk, project, onSettings, onMemory }: Props) {
   const [loading, setLoading] = useState(false);
   const [files, setFiles] = useState<Picked[]>([]);
   const [dragging, setDragging] = useState(false);
+  // What the user just sent, shown with the routing card until the plan
+  // comes back; and which turns were routed in this window, so only those
+  // type their decision out (history renders whole).
+  const [pending, setPending] = useState<{
+    prompt: string;
+    files: string[];
+  } | null>(null);
+  const routed = useRef(new Set<string>());
+  const [candidates, setCandidates] = useState<Station[]>([]);
+  // One send only: full access switches itself off after the turn it was
+  // granted for, so it can never become the quiet default.
+  const [fullAccess, setFullAccess] = useState(false);
+  const [agentsOpen, setAgentsOpen] = useState(
+    () => localStorage.getItem("cuesheet.agents") !== "hidden",
+  );
+  const toggleAgents = () =>
+    setAgentsOpen((open) => {
+      localStorage.setItem("cuesheet.agents", open ? "hidden" : "shown");
+      return !open;
+    });
   const epoch = useRef(0);
   const field = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
@@ -281,6 +150,16 @@ export function ChatDesk({ desk, project, onSettings, onMemory }: Props) {
     },
     [],
   );
+  useEffect(() => {
+    let live = true;
+    void request<Station[]>(`/projects/${project.id}/chat-models`).then(
+      (s) => live && setCandidates(s),
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [project.id, state.stations]);
   const currentHead = heads.find((h) => h.id === active)?.latest;
   const { select } = desk;
   useEffect(() => {
@@ -380,12 +259,15 @@ export function ChatDesk({ desk, project, onSettings, onMemory }: Props) {
             old.map((o) => sent.find((s) => s.key === o.key) ?? o),
           );
       }
+      setPending({ prompt: text.trim(), files: files.map((f) => f.file.name) });
       const run = await sendChat(project.id, {
         prompt: text.trim(),
         ...(last && { parent: last.id }),
         ...(sent.length > 0 && { attachments: sent.map((s) => s.id!) }),
+        ...(fullAccess && { access: "full" as const }),
       });
       if (epoch.current !== token || !run.chat) return;
+      routed.current.add(run.id);
       const head = { id: run.chat.id, title: run.chat.title, latest: run.id };
       setHeads((old) => [head, ...old.filter((h) => h.id !== head.id)]);
       setActive(head.id);
@@ -393,11 +275,15 @@ export function ChatDesk({ desk, project, onSettings, onMemory }: Props) {
       setTurns((old) => [...old.filter((r) => r.id !== run.id), run]);
       setText("");
       setFiles([]);
+      setFullAccess(false);
       follow.current = true;
     } catch (e) {
       if (epoch.current === token) setError(issue(e));
     } finally {
-      if (epoch.current === token) setBusy(false);
+      if (epoch.current === token) {
+        setBusy(false);
+        setPending(null);
+      }
     }
   };
   const older = async () => {
@@ -431,7 +317,11 @@ export function ChatDesk({ desk, project, onSettings, onMemory }: Props) {
   );
   const title = heads.find((h) => h.id === active)?.title ?? "new chat";
   return (
-    <main className="chat-desk" id="work">
+    <main
+      className="chat-desk"
+      id="work"
+      data-agents={view === "chat" && !agentsOpen ? "hidden" : undefined}
+    >
       <aside className="chat-nav" aria-label="Projects and status">
         <div className="wordmark">
           <span aria-hidden="true">▍</span>cuesheet
@@ -512,7 +402,7 @@ export function ChatDesk({ desk, project, onSettings, onMemory }: Props) {
         <footer>
           {disconnected.map((p) => (
             <button key={p.harness} className="warn" onClick={onSettings}>
-              ! connect {label(p.harness)}
+              ! connect {providerName(p.harness)}
             </button>
           ))}
           <button onClick={() => setMemory(true)}>shared memory</button>
@@ -538,6 +428,15 @@ export function ChatDesk({ desk, project, onSettings, onMemory }: Props) {
               <span>~/{project.name}</span>
               <span aria-hidden="true">›</span>
               <strong title={title}>{title}</strong>
+              <button
+                className="agents-toggle"
+                aria-pressed={agentsOpen}
+                title={agentsOpen ? "Hide agent windows" : "Show agent windows"}
+                onClick={toggleAgents}
+              >
+                {agentsOpen ? "agents ⇥" : "⇤ agents"}
+                {!agentsOpen && activeRun && <i className="signal active" />}
+              </button>
             </header>
             <div
               className="dialogue"
@@ -547,7 +446,7 @@ export function ChatDesk({ desk, project, onSettings, onMemory }: Props) {
                   el.scrollHeight - el.clientHeight - el.scrollTop < 96;
               }}
             >
-              {!active ? (
+              {!active && !pending ? (
                 <div className="welcome">
                   <pre aria-hidden="true">{"▍cuesheet"}</pre>
                   <h1>What are we working on?</h1>
@@ -556,6 +455,19 @@ export function ChatDesk({ desk, project, onSettings, onMemory }: Props) {
                     coordinator picks the lead, any helpers, and each one's
                     model and effort.
                   </p>
+                  <div className="suggestions">
+                    {SUGGESTIONS.map((s) => (
+                      <button
+                        key={s}
+                        onClick={() => {
+                          setText(s);
+                          field.current?.focus();
+                        }}
+                      >
+                        {s}
+                      </button>
+                    ))}
+                  </div>
                   <ul>
                     <li>
                       <kbd>enter</kbd> send
@@ -608,18 +520,12 @@ export function ChatDesk({ desk, project, onSettings, onMemory }: Props) {
                           {r.chat?.kind && <span>{r.chat.kind}</span>}
                           <small>{r.status}</small>
                         </div>
-                        {r.chat?.reason && (
-                          <p className="reason">⎿ {r.chat.reason}</p>
-                        )}
                         {r.chat && (
-                          <ul className="team" aria-label="Assigned agents">
-                            {r.chat.agents.map((a) => (
-                              <li key={a.station.id}>
-                                <b>{a.assignment}</b> {seatLabel(a.station)}
-                              </li>
-                            ))}
-                          </ul>
-                        )}
+                          <RoutingDecision
+                            chat={r.chat}
+                            animate={routed.current.has(r.id)}
+                          />
+                        )}{" "}
                         {(r.result?.answer || !isTerminalStatus(r.status)) && (
                           <div className="answer">
                             {r.result?.answer ? (
@@ -632,10 +538,14 @@ export function ChatDesk({ desk, project, onSettings, onMemory }: Props) {
                         {(r.error || r.result?.error) && (
                           <p role="alert">{r.error ?? r.result?.error}</p>
                         )}
+                        <TurnMeta run={r} onChanges={() => setView("git")} />
                         {r.id !== focused?.id && (
                           <button
                             className="link"
-                            onClick={() => setFocus(r.id)}
+                            onClick={() => {
+                              setFocus(r.id);
+                              if (!agentsOpen) toggleAgents();
+                            }}
                           >
                             show this turn's terminals →
                           </button>
@@ -644,6 +554,20 @@ export function ChatDesk({ desk, project, onSettings, onMemory }: Props) {
                     </article>
                   ))}
                 </>
+              )}
+              {pending && (
+                <article className="chat-turn" data-focused>
+                  <div className="prompt">
+                    <span aria-hidden="true">&gt;</span>
+                    <p>{pending.prompt || "(attachments)"}</p>
+                    {pending.files.length > 0 && (
+                      <small>{pending.files.join(", ")}</small>
+                    )}
+                  </div>
+                  <div className="response" data-status="queued">
+                    <RoutingPending candidates={candidates} />
+                  </div>
+                </article>
               )}
               <div ref={bottom} />
             </div>
@@ -755,6 +679,20 @@ export function ChatDesk({ desk, project, onSettings, onMemory }: Props) {
                 >
                   + attach
                 </button>
+                <button
+                  type="button"
+                  className="access-toggle"
+                  aria-pressed={fullAccess}
+                  disabled={busy}
+                  title={
+                    fullAccess
+                      ? "Full access for the next message: the lead can run any command and change files outside this project. Click to sandbox again."
+                      : "Sandboxed: agents can only change files in this project. Click to allow full access for the next message only."
+                  }
+                  onClick={() => setFullAccess((f) => !f)}
+                >
+                  {fullAccess ? "⚠ full access" : "◇ sandboxed"}
+                </button>
                 <span className="routing-label">
                   <i className="signal active" /> auto route · model + effort
                   per agent
@@ -785,32 +723,34 @@ export function ChatDesk({ desk, project, onSettings, onMemory }: Props) {
               </div>
             </div>
           </section>
-          <aside className="inspector" aria-label="Agent terminals">
-            <header>
-              <strong>agents</strong>
-              {focused?.chat?.reason && (
-                <span title={focused.chat.reason}>
-                  {focused.chat.coordinator
-                    ? "routed by " + seatLabel(focused.chat.coordinator)
-                    : focused.chat.reason}
-                </span>
+          {agentsOpen && (
+            <aside className="inspector" aria-label="Agent terminals">
+              <header>
+                <strong>agents</strong>
+                {focused?.chat?.reason && (
+                  <span title={focused.chat.reason}>
+                    {focused.chat.coordinator
+                      ? "routed by " + seatLabel(focused.chat.coordinator)
+                      : focused.chat.reason}
+                  </span>
+                )}
+                <small>{focused?.chat?.agents.length ?? 0}</small>
+              </header>
+              {elsewhere.length > 0 && (
+                <div className="elsewhere">
+                  {elsewhere.map((r) => (
+                    <button key={r.id} onClick={() => open(r.chat!.id)}>
+                      <i className="signal active" />
+                      {r.status} · {r.chat!.title}
+                    </button>
+                  ))}
+                </div>
               )}
-              <small>{focused?.chat?.agents.length ?? 0}</small>
-            </header>
-            {elsewhere.length > 0 && (
-              <div className="elsewhere">
-                {elsewhere.map((r) => (
-                  <button key={r.id} onClick={() => open(r.chat!.id)}>
-                    <i className="signal active" />
-                    {r.status} · {r.chat!.title}
-                  </button>
-                ))}
+              <div className="inspector-scroll">
+                <Terminals run={focused} events={log} />
               </div>
-            )}
-            <div className="inspector-scroll">
-              <Terminals run={focused} events={log} />
-            </div>
-          </aside>
+            </aside>
+          )}
         </>
       )}
       {memory && (

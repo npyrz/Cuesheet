@@ -279,7 +279,12 @@ export async function fetchRun(
 }
 
 export const fetchChatMemory = (project: string) =>
-  request<{ text: string; revision: string }>(scope(project) + "/chat-memory");
+  request<{
+    text: string;
+    revision: string;
+    /** Present when nothing is saved yet: what the project already carries. */
+    imported?: { text: string; sources: string[] };
+  }>(scope(project) + "/chat-memory");
 export const saveChatMemory = (
   project: string,
   text: string,
@@ -315,6 +320,8 @@ export const sendChat = (
     gpuLayers?: number;
     /** Ids from {@link uploadFile}; the daemon resolves them to paths. */
     attachments?: string[];
+    /** This one turn runs outside the workspace sandbox. */
+    access?: "full";
   },
 ) =>
   request<Run>(scope(project) + "/chat-turns", {

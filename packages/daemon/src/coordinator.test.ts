@@ -136,6 +136,31 @@ describe("automatic task routing", () => {
     expect(plan.agents.at(-1)?.station.harness).toBe("codex");
     expect(plan.agents.at(-1)?.station.effort).toBeUndefined();
   });
+  it("never leaves an attached image with a lead that cannot see it", async () => {
+    const plan = await chooseTeam(
+      "What is in this screenshot?\n\n[Attached: shot.png (image/png)]",
+      "",
+      seats,
+      async () => '{"kind":"answer","lead":0,"helpers":[],"reason":"r"}',
+      gpu,
+    );
+    expect(plan.agents.at(-1)?.station.harness).toBe("codex");
+  });
+  it("gives a full-access turn a lead that can act, whatever the router says", async () => {
+    const plan = await chooseTeam(
+      "Uninstall the old app and start the new one",
+      "",
+      seats,
+      async () => '{"kind":"answer","lead":0,"helpers":[],"reason":"r"}',
+      gpu,
+      true,
+    );
+    expect(plan.kind).toBe("edit");
+    expect(plan.agents.at(-1)?.station).toMatchObject({
+      harness: "codex",
+      role: "engineer",
+    });
+  });
   it("refuses workspace tasks without a workspace agent", async () => {
     await expect(
       chooseTeam(
