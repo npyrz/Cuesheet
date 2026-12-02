@@ -1,14 +1,17 @@
 /*
- * The workspace: three columns, each with one job.
+ * The workspace: a sidebar, one centre column, and two companions.
  *
- *   left   — where you are: projects, chats, plan usage, local models, daemon
- *   center — what was asked and what came back: a narrow chat of prompts,
- *            routing decisions and summaries, never raw agent output
- *   right  — what the agents are doing: one terminal window per agent
+ *   sidebar — where you are: new thread, the project's threads, other
+ *             projects, plan usage, settings
+ *   centre  — the thread (prompts, routing, answers) or the git view
+ *   side    — optional, one at a time: agent output, or the browser
+ *   drawer  — optional, under the centre: the project terminal
  *
- * The right column is the widest on purpose. The chat holds a few hundred
- * words per turn; the terminals hold everything else, and a terminal cut to
- * 40 columns wraps every shell line into noise.
+ * It used to be three fixed columns with the agent windows always widest.
+ * The release restyle made the thread the default focus and everything else
+ * something you open — the layout of the coding-agent desktop apps people
+ * already know — because a wall of terminals is the right view *while* a
+ * turn runs and the wrong one the rest of the time.
  *
  * Every colour is a role from `styles.css`. A hex here is a bug, for the
  * reason that file gives.
@@ -20,15 +23,13 @@
   background: var(--bg);
   font: var(--text-md) / var(--leading) var(--sans);
   display: grid;
-  grid-template-columns:
-    clamp(200px, 16vw, 252px) minmax(340px, 0.85fr)
-    minmax(380px, 1.15fr);
+  grid-template-columns: clamp(220px, 17vw, 268px) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
   width: 100%;
   max-width: none;
   /* `flex: none` beats the generic `main { flex: 1 }`: as a flex item with a
-     zero basis, the workspace grew to fit the left column's content and
-     pushed the composer below the window on short screens. */
+     zero basis, the workspace grew to fit the sidebar's content and pushed
+     the composer below the window on short screens. */
   flex: none;
   height: 100dvh;
   margin: 0;
@@ -37,28 +38,27 @@
   overflow: hidden;
   text-align: left;
 }
+.chat-desk[data-sidebar="hidden"] {
+  grid-template-columns: 0 minmax(0, 1fr);
+}
+.chat-desk[data-sidebar="hidden"] .chat-nav {
+  visibility: hidden;
+}
 .chat-desk * {
   box-sizing: border-box;
 }
 .chat-desk h3 {
   display: flex;
   align-items: center;
-  justify-content: flex-start;
-  text-transform: lowercase;
-  margin: var(--space-8) var(--space-3) var(--space-3);
+  margin: var(--space-8) var(--space-4) var(--space-3);
   color: var(--dim);
-  font: 500 var(--text-xs) / 1.4 var(--mono);
-  letter-spacing: var(--tracking-wide);
-}
-.chat-desk h3::before {
-  content: "# ";
-  color: var(--line);
+  font: 500 var(--text-xs) / 1.4 var(--sans);
 }
 .chat-desk h3 button {
   margin-left: auto;
   padding: 0 var(--space-3);
   font-size: var(--text-xs);
-  color: var(--muted);
+  color: var(--dim);
 }
 .chat-desk small {
   color: var(--muted);
@@ -74,7 +74,7 @@
 .chat-desk button {
   background: transparent;
   border: 1px solid transparent;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   padding: var(--space-2) var(--space-4);
   cursor: pointer;
 }
@@ -87,19 +87,21 @@
   cursor: default;
 }
 .chat-desk :focus-visible {
-  outline: 1px solid var(--accent);
+  outline: 2px solid color-mix(in srgb, var(--accent) 70%, transparent);
   outline-offset: 1px;
 }
 .chat-desk ::selection {
   background: color-mix(in srgb, var(--accent) 35%, transparent);
 }
 .chat-desk ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 10px;
+  height: 10px;
 }
 .chat-desk ::-webkit-scrollbar-thumb {
   background: var(--line);
-  border-radius: 4px;
+  border: 3px solid transparent;
+  background-clip: padding-box;
+  border-radius: 6px;
 }
 .chat-desk ::-webkit-scrollbar-track {
   background: transparent;
@@ -116,100 +118,160 @@
 }
 .signal.active {
   background: var(--ok);
-  box-shadow: 0 0 6px color-mix(in srgb, var(--ok) 60%, transparent);
 }
 
-/* ── Left: projects and status ────────────────────────────────────────── */
+/* Icon-sized square buttons in headers and toolbars. */
+.chat-desk .icon-button {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  color: var(--muted);
+  font-size: var(--text-lg);
+  line-height: 1;
+}
+.chat-desk .icon-button:hover:not(:disabled) {
+  color: var(--text);
+}
+
+/* ── Sidebar ───────────────────────────────────────────────────────────── */
 
 .chat-nav {
   display: flex;
   flex-direction: column;
+  min-width: 0;
   min-height: 0;
-  overflow: auto;
-  padding: var(--space-7) var(--space-5) var(--space-5);
+  overflow: hidden auto;
+  padding: var(--space-5) var(--space-4) var(--space-4);
   background: var(--panel);
   border-right: 1px solid var(--line);
 }
 .wordmark {
   display: flex;
-  align-items: baseline;
-  gap: var(--space-2);
-  padding: 0 var(--space-3);
-  font-size: var(--text-xl);
-  font-weight: 700;
-  letter-spacing: -0.02em;
+  align-items: center;
+  gap: var(--space-3);
+  height: 32px;
+  padding: 0 var(--space-4);
+  font: 600 var(--text-lg) / 1 var(--sans);
+  letter-spacing: -0.01em;
 }
-.wordmark span {
-  color: var(--accent);
+.wordmark .signal {
+  margin: 0 0 0 auto;
 }
-.wordmark small {
-  margin-left: auto;
-  font-size: var(--text-2xs);
-  font-weight: 400;
-  letter-spacing: var(--tracking-wide);
+.nav-actions {
+  display: grid;
+  gap: var(--space-1);
+  margin-top: var(--space-6);
 }
-.chat-nav .new-chat {
-  margin-top: var(--space-7);
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--line);
-  text-align: left;
-}
-.chat-nav .new-chat span {
-  color: var(--accent);
-}
-.chat-nav .new-chat:hover:not(:disabled) {
-  border-color: var(--accent);
-}
-.chat-nav .nav-item {
-  display: block;
-  flex-shrink: 0;
+.chat-desk .nav-action {
+  display: flex;
+  align-items: center;
+  gap: var(--space-5);
   width: 100%;
-  padding: var(--space-2) var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  color: var(--text);
   text-align: left;
+}
+.nav-action .glyph {
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
   color: var(--muted);
+}
+.nav-action kbd {
+  margin-left: auto;
+  color: var(--dim);
+  font: var(--text-2xs) / 1 var(--sans);
+}
+.chat-desk .nav-action[aria-current] {
+  background: var(--panel-2);
+}
+.chat-desk .nav-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  width: 100%;
+  min-height: 30px;
+  padding: var(--space-2) var(--space-4);
+  overflow: hidden;
+  color: var(--muted);
+  text-align: left;
   white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.nav-item > span {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.nav-item span {
-  display: inline-block;
-  width: 1.4ch;
-  color: var(--accent);
-}
 .chat-desk .nav-item[aria-current] {
-  color: var(--text);
   background: var(--panel-2);
-  box-shadow: inset 2px 0 var(--accent);
+  color: var(--text);
 }
-.project-list {
-  flex-shrink: 0;
+.chat-desk .nav-item:hover:not(:disabled) {
+  color: var(--text);
+}
+.project-head {
+  color: var(--text);
+}
+.project-head .glyph {
+  color: var(--muted);
 }
 .chat-list {
-  flex: 1 1 120px;
-  min-height: 64px;
-  overflow: auto;
+  display: grid;
+  gap: var(--space-1);
+  min-height: 0;
+}
+.chat-list .nav-item {
+  padding-left: var(--space-9);
+}
+.chat-list .nav-item .signal {
+  margin: 0;
 }
 .chat-list > small {
-  padding-left: var(--space-3);
+  padding: var(--space-2) var(--space-9);
+  color: var(--dim);
+  font-size: var(--text-xs);
 }
-
-.plan-usage,
+.project-list {
+  display: grid;
+  gap: var(--space-1);
+}
+.nav-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  margin: 0 calc(var(--space-2) * -1);
+  padding: 0 var(--space-2);
+}
 .local-models {
-  flex-shrink: 0;
-  padding: 0 var(--space-3);
+  margin-top: var(--space-3);
 }
-.plan-usage h3,
 .local-models h3 {
-  margin-left: 0;
-  margin-right: 0;
+  margin-top: var(--space-6);
+}
+.local-models > div {
+  display: flex;
+  align-items: center;
+  padding: var(--space-1) var(--space-4);
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 .plan-provider {
   display: grid;
   gap: var(--space-1);
   margin-bottom: var(--space-5);
+  padding: 0 var(--space-4);
   font-size: var(--text-sm);
 }
+.plan-provider strong {
+  font-weight: 500;
+}
 .plan-provider small {
+  color: var(--dim);
   font-size: var(--text-xs);
 }
 .plan-usage .limits {
@@ -232,10 +294,12 @@
   grid-template-columns: auto 1fr auto;
   align-items: center;
   gap: var(--space-3);
+  color: var(--muted);
 }
 .plan-usage .limits-bar {
   width: 100%;
   height: 4px;
+  border-radius: var(--radius-pill);
 }
 .plan-usage .limits-value {
   white-space: nowrap;
@@ -249,35 +313,20 @@
   font-size: var(--text-2xs);
   color: var(--dim);
 }
-.local-models > div {
-  display: flex;
-  align-items: center;
-  font-size: var(--text-sm);
-  color: var(--muted);
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-.local-models .signal {
-  width: 5px;
-  height: 5px;
-}
-
-/* Pinned: settings and the connect prompt must not scroll away under a long
-   usage block on a short window. */
 .chat-nav footer {
-  position: sticky;
-  bottom: calc(-1 * var(--space-5));
   display: grid;
-  flex-shrink: 0;
-  margin-top: auto;
-  padding: var(--space-4) 0 var(--space-5);
-  background: var(--panel);
+  gap: var(--space-1);
+  margin-top: var(--space-5);
+  padding-top: var(--space-4);
   border-top: 1px solid var(--line);
 }
 .chat-nav footer button {
-  text-align: left;
+  display: flex;
+  align-items: center;
+  gap: var(--space-5);
+  width: 100%;
   color: var(--muted);
+  text-align: left;
 }
 .chat-nav footer button.warn {
   color: var(--warn);
@@ -285,77 +334,191 @@
 .chat-nav footer .daemon {
   display: flex;
   align-items: center;
-  margin: var(--space-4) var(--space-4) 0;
-  font-size: var(--text-2xs);
+  padding: var(--space-2) var(--space-4) 0;
   color: var(--dim);
+  font-size: var(--text-xs);
 }
 
-/* ── Center: the chat ─────────────────────────────────────────────────── */
+/* ── Workspace: header, body (centre + side), drawer ───────────────────── */
 
-.chat-stage {
+.workspace {
   display: grid;
-  /* `minmax(0, 1fr)`, not the implicit `auto`: an auto track grows to the
-     header's unbreakable title and pushes the chat under the terminals. */
-  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr) auto;
   min-width: 0;
   min-height: 0;
 }
-.chat-stage > header,
-.inspector > header {
+.workspace-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  height: 46px;
+  padding: 0 var(--space-5) 0 var(--space-6);
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.workspace-head .crumb {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-4);
+  min-width: 0;
+}
+.workspace-head .crumb strong {
+  overflow: hidden;
+  color: var(--text);
+  font-weight: 500;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.workspace-head .crumb span {
+  flex: none;
+  color: var(--dim);
+}
+.pane-toggles {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: auto;
+}
+.chat-desk .pane-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  height: 28px;
+  padding: 0 var(--space-5);
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.chat-desk .pane-toggle[aria-pressed="true"] {
+  background: var(--panel-2);
+  color: var(--text);
+}
+.pane-toggle .signal {
+  margin: 0;
+}
+.workspace-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+}
+.workspace-body[data-side] {
+  grid-template-columns: minmax(360px, 1fr) 6px var(--side-w, 520px);
+}
+.side-panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--panel);
+}
+.side-panel > header {
   display: flex;
   align-items: center;
   gap: var(--space-4);
   flex-shrink: 0;
-  height: 44px;
-  padding: 0 var(--space-7);
+  height: 40px;
+  padding: 0 var(--space-4) 0 var(--space-6);
   border-bottom: 1px solid var(--line);
-  font-size: var(--text-sm);
   color: var(--muted);
+  font-size: var(--text-sm);
 }
-.chat-stage > header strong {
-  min-width: 0;
+.side-panel > header strong {
   color: var(--text);
   font-weight: 500;
+}
+.side-panel > header span {
   overflow: hidden;
+  color: var(--dim);
+  font-size: var(--text-xs);
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+.side-panel > header .icon-button {
+  margin-left: auto;
+}
+
+/* Drag handles. The visible line is 1px; the target is wider. */
+.resizer {
+  position: relative;
+  background: transparent;
+  touch-action: none;
+}
+.resizer::after {
+  content: "";
+  position: absolute;
+  background: var(--line);
+}
+.resizer:hover::after,
+.resizer[data-dragging]::after {
+  background: var(--accent);
+}
+.resizer.vertical {
+  cursor: col-resize;
+}
+.resizer.vertical::after {
+  inset: 0 auto 0 50%;
+  width: 1px;
+}
+.resizer.horizontal {
+  height: 6px;
+  margin-bottom: -3px;
+  cursor: row-resize;
+  z-index: 1;
+}
+.resizer.horizontal::after {
+  inset: 50% 0 auto;
+  height: 1px;
+}
+
+/* ── Centre: the thread ────────────────────────────────────────────────── */
+
+.chat-stage {
+  display: grid;
+  /* `minmax(0, 1fr)`, not the implicit `auto`: an auto track grows to an
+     unbreakable line and pushes the composer out of the window. */
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
+  min-width: 0;
+  min-height: 0;
+  --thread: 760px;
 }
 .dialogue {
   min-height: 0;
   overflow: auto;
-  padding: var(--space-7) max(var(--space-7), calc((100% - 680px) / 2));
+  padding: var(--space-9) max(var(--space-8), calc((100% - var(--thread)) / 2))
+    var(--space-6);
   scrollbar-gutter: stable;
 }
 .dialogue:has(.welcome) {
   display: grid;
-  place-items: center;
+  align-content: end;
+  justify-items: center;
 }
 .dialogue > .older {
   display: block;
   margin: 0 auto var(--space-6);
   color: var(--muted);
 }
-
 .welcome {
-  max-width: 46ch;
-}
-.welcome pre {
-  margin: 0;
-  color: var(--accent);
-  font: 700 var(--text-2xl) / 1 var(--mono);
+  width: 100%;
+  max-width: 640px;
+  padding-bottom: var(--space-8);
+  text-align: center;
 }
 .welcome h1 {
-  margin: var(--space-6) 0 var(--space-4);
-  font: 600 22px / 1.25 var(--sans);
+  margin: 0 0 var(--space-4);
+  font: 600 26px / 1.25 var(--sans);
   letter-spacing: -0.02em;
 }
 .welcome p {
-  margin: 0;
+  margin: 0 auto;
+  max-width: 52ch;
   color: var(--muted);
 }
 .welcome ul {
   display: flex;
+  justify-content: center;
   gap: var(--space-7);
   margin: var(--space-7) 0 0;
   padding: 0;
@@ -364,55 +527,77 @@
   font-size: var(--text-xs);
 }
 .welcome kbd {
-  padding: 0 var(--space-2);
+  padding: 0 var(--space-3);
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
   color: var(--muted);
   font: inherit;
 }
+.chat-desk .suggestions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4);
+  margin-top: var(--space-9);
+  text-align: left;
+}
+.chat-desk .suggestions button {
+  padding: var(--space-5) var(--space-6);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  color: var(--muted);
+  line-height: var(--leading-tight);
+}
+.chat-desk .suggestions button:hover:not(:disabled) {
+  border-color: var(--n-7);
+  background: var(--raised);
+  color: var(--text);
+}
 
 .chat-turn {
-  padding: var(--space-4) 0 var(--space-8);
-  border-left: 2px solid transparent;
+  display: grid;
+  gap: var(--space-5);
+  padding: 0 0 var(--space-10);
 }
 .chat-turn p {
   margin: 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+/* The user's message: a bubble on the right, like every chat. */
 .prompt {
+  justify-self: end;
   display: grid;
-  grid-template-columns: 2ch 1fr auto;
-  align-items: baseline;
   gap: var(--space-2);
-  padding: var(--space-4) var(--space-5);
-  background: var(--panel);
+  max-width: min(85%, 620px);
+  padding: var(--space-5) var(--space-7);
+  background: var(--raised);
   border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-}
-.prompt > span {
-  color: var(--accent);
-  font-weight: 700;
+  border-radius: var(--radius-xl);
 }
 .prompt time {
+  justify-self: end;
   color: var(--dim);
   font-size: var(--text-2xs);
 }
 .response {
-  padding: var(--space-5) 0 0 var(--space-5);
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
 }
 .reply-head {
   display: flex;
   align-items: center;
   gap: var(--space-4);
+  color: var(--muted);
   font-size: var(--text-sm);
 }
 .reply-head .signal {
   margin: 0;
   background: var(--info);
 }
-.reply-head span {
-  color: var(--muted);
+.reply-head b {
+  color: var(--text);
+  font-weight: 500;
 }
 .reply-head small {
   margin-left: auto;
@@ -433,7 +618,6 @@
   background: var(--warn);
 }
 .chat-turn .reason {
-  margin-top: var(--space-2);
   color: var(--muted);
   font-size: var(--text-sm);
 }
@@ -441,14 +625,15 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-3);
-  margin: var(--space-4) 0 0;
+  margin: 0;
   padding: 0;
   list-style: none;
 }
 .team li {
-  padding: 0 var(--space-4);
+  padding: var(--space-1) var(--space-4);
+  background: var(--raised);
   border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-pill);
   font-size: var(--text-xs);
   color: var(--muted);
 }
@@ -457,16 +642,16 @@
   font-weight: 500;
 }
 .answer {
-  margin-top: var(--space-5);
-  white-space: pre-wrap;
   overflow-wrap: anywhere;
-  line-height: 1.6;
+  font-size: var(--text-lg);
+  line-height: 1.65;
 }
-.answer .md {
-  white-space: normal;
+.answer.working {
+  color: var(--muted);
+  font-size: var(--text-md);
 }
 .md > * {
-  margin: 0 0 var(--space-5);
+  margin: 0 0 var(--space-6);
 }
 .md > :last-child {
   margin-bottom: 0;
@@ -475,7 +660,6 @@
   white-space: pre-wrap;
 }
 .md .md-h {
-  color: var(--accent);
   font-weight: 600;
 }
 .md ul,
@@ -485,23 +669,62 @@
 .md li + li {
   margin-top: var(--space-2);
 }
-.md ul {
-  list-style: "- ";
-}
 .md code {
-  padding: 0 var(--space-2);
+  padding: 1px var(--space-2);
   background: var(--panel-2);
   border-radius: var(--radius-sm);
-  color: var(--info);
+  font: 0.9em var(--mono);
 }
 .md pre {
-  padding: var(--space-5);
+  padding: var(--space-6);
   overflow-x: auto;
   background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-lg);
   font-size: var(--text-sm);
+  line-height: 1.55;
+}
+.md a {
+  color: var(--accent);
+  text-decoration: none;
+}
+.md a:hover {
+  text-decoration: underline;
+}
+.md-table {
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+}
+.md table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-md);
   line-height: 1.5;
+}
+.md th,
+.md td {
+  padding: var(--space-4) var(--space-6);
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+/* The answer wraps anywhere so a long path cannot widen the thread; inside a
+   scrollable table that split a file name like server.mjs across lines. */
+.md th,
+.md td {
+  overflow-wrap: break-word;
+}
+.md td code {
+  white-space: nowrap;
+}
+.md th {
+  background: var(--raised);
+  color: var(--muted);
+  font-weight: 500;
+}
+.md tr:last-child td {
+  border-bottom: 0;
 }
 .md pre code {
   padding: 0;
@@ -509,83 +732,137 @@
   color: var(--text);
 }
 .response [role="alert"] {
-  margin-top: var(--space-4);
+  padding: var(--space-4) var(--space-6);
+  background: color-mix(in srgb, var(--bad) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--bad) 35%, transparent);
+  border-radius: var(--radius-md);
 }
 .chat-desk .response button.link {
-  margin-top: var(--space-4);
+  justify-self: start;
   padding: 0;
   color: var(--muted);
   font-size: var(--text-xs);
   text-decoration: none;
 }
 .chat-desk .response button.link:hover {
-  color: var(--accent);
+  color: var(--text);
   background: none;
 }
 
+/* ── Composer ──────────────────────────────────────────────────────────── */
+
 .compose-area {
-  padding: var(--space-4) max(var(--space-7), calc((100% - 680px) / 2))
+  padding: 0 max(var(--space-8), calc((100% - var(--thread)) / 2))
     var(--space-7);
 }
-.compose-area form {
-  display: grid;
-  grid-template-columns: 2ch 1fr;
-  align-items: start;
-  padding: var(--space-5) var(--space-5) var(--space-4);
-  background: var(--panel);
+.compose-box {
+  background: var(--raised);
   border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-xl);
+  box-shadow: 0 8px 28px rgb(0 0 0 / 28%);
+  transition: border-color 120ms;
 }
-.compose-area form:focus-within {
-  border-color: var(--accent);
+.compose-box:focus-within {
+  border-color: var(--n-7);
+  box-shadow:
+    0 8px 28px rgb(0 0 0 / 28%),
+    0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent);
 }
-.compose-area .caret {
-  color: var(--accent);
-  font-weight: 700;
-  line-height: 1.6;
+.compose-area form {
+  padding: var(--space-6) var(--space-7) 0;
 }
 .compose-area textarea {
   display: block;
   width: 100%;
-  min-height: 3.2em;
-  max-height: 26vh;
+  min-height: 2.6em;
+  max-height: 34vh;
   padding: 0;
   border: none;
   outline: none;
   background: transparent;
-  line-height: 1.6;
-  resize: vertical;
+  font-size: var(--text-lg);
+  line-height: 1.55;
+  resize: none;
+  field-sizing: content;
+}
+/* The box around it already marks focus; a ring inside it would be two. */
+.compose-area textarea:focus,
+.compose-area textarea:focus-visible {
+  border: none;
+  outline: none;
 }
 .compose-area textarea::placeholder {
   color: var(--dim);
 }
+.compose-box > .attach-list {
+  margin: var(--space-5) var(--space-7) 0;
+}
 .composer-tools {
   display: flex;
   align-items: center;
-  gap: var(--space-5);
-  margin-top: var(--space-4);
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-4) var(--space-4) var(--space-5);
+}
+.chat-desk .pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  height: 28px;
+  padding: 0 var(--space-5);
+  border-radius: var(--radius-pill);
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.chat-desk .pill[aria-pressed="true"] {
+  color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 10%, transparent);
 }
 .routing-label {
   display: flex;
   align-items: center;
+  overflow: hidden;
   color: var(--dim);
   font-size: var(--text-xs);
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 .chat-desk .send {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
   margin-left: auto;
-  padding: var(--space-2) var(--space-6);
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--on-accent);
-  font-weight: 600;
+  padding: 0;
+  background: var(--primary);
+  border-radius: 50%;
+  color: var(--on-primary);
+  font-size: var(--text-lg);
+  font-weight: 700;
 }
 .chat-desk .send:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--accent) 85%, white);
+  background: var(--n-5);
+}
+.chat-desk .send:disabled {
+  background: var(--panel-2);
+  color: var(--dim);
+  opacity: 1;
+}
+.chat-desk .send.busy {
+  width: auto;
+  padding: 0 var(--space-6);
+  border-radius: var(--radius-pill);
+  font-size: var(--text-sm);
+  font-weight: 500;
 }
 .chat-desk .send.stop {
-  background: transparent;
-  color: var(--bad);
-  border-color: var(--bad);
+  background: var(--text);
+}
+.compose-hint {
+  margin: var(--space-3) 0 0;
+  color: var(--dim);
+  font-size: var(--text-2xs);
+  text-align: center;
 }
 .chat-ask {
   display: flex;
@@ -593,9 +870,10 @@
   align-items: center;
   gap: var(--space-4);
   margin-bottom: var(--space-4);
-  padding: var(--space-4) var(--space-5);
-  border: 1px solid var(--warn);
-  border-radius: var(--radius-sm);
+  padding: var(--space-4) var(--space-6);
+  background: color-mix(in srgb, var(--warn) 6%, var(--raised));
+  border: 1px solid color-mix(in srgb, var(--warn) 50%, transparent);
+  border-radius: var(--radius-lg);
 }
 .chat-ask span {
   flex: 1;
@@ -604,39 +882,16 @@
 .chat-ask button {
   border-color: var(--line);
 }
+.compose-area > [role="alert"] {
+  margin: 0 0 var(--space-4);
+}
 .chat-desk [role="alert"] {
   color: var(--bad);
   overflow-wrap: anywhere;
 }
 
-/* ── Right: agent terminals ───────────────────────────────────────────── */
+/* ── Side panel: agent output ──────────────────────────────────────────── */
 
-.inspector {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
-  background: var(--panel);
-  border-left: 1px solid var(--line);
-}
-.inspector > header strong {
-  color: var(--text);
-  font-weight: 500;
-}
-.inspector > header span {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  color: var(--dim);
-  font-size: var(--text-xs);
-}
-.inspector > header small {
-  margin-left: auto;
-  padding: 0 var(--space-3);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  font-size: var(--text-xs);
-}
 .elsewhere {
   display: grid;
   padding: var(--space-4) var(--space-5) 0;
@@ -670,11 +925,12 @@
 .term {
   background: var(--bg);
   border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-lg);
   overflow: hidden;
 }
 .no-term {
-  padding: var(--space-7);
+  padding: var(--space-8);
+  color: var(--muted);
 }
 .no-term pre {
   margin: 0 0 var(--space-6);
@@ -695,7 +951,7 @@
   gap: var(--space-4);
   flex-shrink: 0;
   padding: var(--space-3) var(--space-5);
-  background: var(--panel-2);
+  background: var(--raised);
   border-bottom: 1px solid var(--line);
   font-size: var(--text-xs);
 }
@@ -706,7 +962,7 @@
   font-weight: 600;
 }
 .term-model {
-  color: var(--accent);
+  color: var(--muted);
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -716,7 +972,7 @@
   color: var(--dim);
 }
 .term[data-state="running"] {
-  border-color: color-mix(in srgb, var(--ok) 40%, var(--line));
+  border-color: color-mix(in srgb, var(--ok) 35%, var(--line));
 }
 .term[data-state="running"] .signal {
   background: var(--ok);
@@ -725,9 +981,7 @@
 .term[data-state="done"] .signal {
   background: var(--info);
 }
-.term[data-state="failed"] .signal,
 .term[data-state="failed"] .term-state {
-  background: none;
   color: var(--bad);
 }
 .term[data-state="failed"] .signal {
@@ -764,38 +1018,233 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .response .signal,
-  .term .signal {
+  .term .signal,
+  .shell-tab .signal {
     animation: none !important;
   }
 }
 
-/* ── View switch (left column) ────────────────────────────────────────── */
+/* ── Side panel: browser ───────────────────────────────────────────────── */
 
-.view-tabs {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
+.browser-bar {
+  display: flex;
+  align-items: center;
   gap: var(--space-2);
-  margin-top: var(--space-7);
-  padding: var(--space-1);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--line);
 }
-.view-tabs button {
+.browser-bar form {
+  flex: 1;
+  min-width: 0;
+}
+.chat-desk .browser-bar input {
+  width: 100%;
+  height: 28px;
+  padding: 0 var(--space-5);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  font: var(--text-sm) / 1 var(--mono);
+}
+.browser-bar input:focus {
+  border-color: var(--n-7);
+}
+.browser-frame {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  border: 0;
+  /* Most pages assume a white canvas; a transparent frame over the dark
+     panel turns an unstyled page into black-on-graphite. */
+  background: white;
+}
+.browser-note {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-2) var(--space-6);
+  border-top: 1px solid var(--line);
+  color: var(--dim);
+  font-size: var(--text-xs);
+}
+.browser-note a,
+.browser-empty a {
+  color: var(--accent);
+}
+.browser-empty {
+  display: grid;
+  align-content: center;
+  gap: var(--space-6);
+  flex: 1;
+  padding: var(--space-10);
   color: var(--muted);
 }
-.chat-desk .view-tabs button[aria-selected="true"] {
-  background: var(--panel-2);
+.browser-empty h2 {
+  margin: 0;
   color: var(--text);
-  box-shadow: inset 0 -2px var(--accent);
+  font: 600 var(--text-xl) / 1.3 var(--sans);
 }
-.view-tabs + .new-chat {
-  margin-top: var(--space-5);
+.browser-empty p {
+  margin: 0;
+}
+.browser-empty ul {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.chat-desk .browser-empty li button {
+  width: 100%;
+  padding: var(--space-4) var(--space-6);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  font: var(--text-sm) / 1.3 var(--mono);
+  text-align: left;
+}
+.browser-error {
+  margin: 0;
+  padding: var(--space-3) var(--space-6);
+  border-bottom: 1px solid var(--line);
+  font-size: var(--text-xs);
 }
 
-/* ── Git view: spans the chat and terminal columns ────────────────────── */
+/* ── Drawer: the project terminal ──────────────────────────────────────── */
+
+.shell {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  height: var(--term-h, 260px);
+  min-height: 0;
+  background: var(--panel);
+  border-top: 1px solid var(--line);
+}
+.shell-tabs {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: 34px;
+  padding: 0 var(--space-3) 0 var(--space-5);
+  border-bottom: 1px solid var(--line);
+  overflow-x: auto;
+}
+.shell-tabs > strong {
+  margin-right: var(--space-4);
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-weight: 500;
+}
+.shell-tab {
+  display: inline-flex;
+  align-items: center;
+  border-radius: var(--radius-md);
+}
+.shell-tab[aria-selected="true"] {
+  background: var(--panel-2);
+}
+.chat-desk .shell-tab > button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-1) var(--space-4);
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+.shell-tab[aria-selected="true"] > button {
+  color: var(--text);
+}
+.shell-tab .signal {
+  margin: 0;
+}
+.shell-tab .signal.active {
+  animation: pulse 1.2s ease-in-out infinite;
+}
+.chat-desk .shell-tab .close {
+  padding: var(--space-1) var(--space-3);
+  color: var(--dim);
+}
+.shell-tabs .spacer {
+  flex: 1;
+}
+.shell-tabs .found {
+  display: flex;
+  gap: var(--space-2);
+}
+.chat-desk .shell-tabs .found button {
+  padding: var(--space-1) var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  color: var(--muted);
+  font: var(--text-2xs) / 1.6 var(--mono);
+}
+.shell-out {
+  min-height: 0;
+  margin: 0;
+  padding: var(--space-4) var(--space-6);
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: var(--text-sm) / 1.5 var(--mono);
+  cursor: text;
+}
+.shell-out > div {
+  min-height: 1.5em;
+}
+.shell-out [data-kind="err"] {
+  color: color-mix(in srgb, var(--bad) 75%, var(--text));
+}
+.shell-out [data-kind="cmd"] {
+  margin-top: var(--space-3);
+  color: var(--text);
+  font-weight: 600;
+}
+.shell-out [data-kind="cmd"]::before {
+  content: "› ";
+  color: var(--ok);
+}
+.shell-out [data-kind="exit"] {
+  color: var(--warn);
+  font-size: var(--text-xs);
+}
+.shell-out [data-kind="note"] {
+  color: var(--dim);
+  font-style: italic;
+}
+.shell-input {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-3) var(--space-6) var(--space-4);
+  font: var(--text-sm) / 1.5 var(--mono);
+}
+.shell-input label {
+  flex: none;
+  max-width: 30ch;
+  overflow: hidden;
+  color: var(--ok);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.chat-desk .shell-input input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  outline: none;
+  font: inherit;
+}
+.chat-desk .shell-input input:focus {
+  border: 0;
+}
+.shell-input small {
+  color: var(--dim);
+  font-size: var(--text-2xs);
+}
+
+/* ── Git view: takes the centre column in place of the thread ─────────── */
 
 .git-desk {
-  grid-column: 2 / 4;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
   min-width: 0;
@@ -1169,64 +1618,17 @@
    Anything a process wrote, or a label styled as one, is monospace; prose
    stays in the sans face. One rule, so a new surface picks a side by class
    rather than by re-declaring a font. */
-.wordmark,
-.welcome pre,
-.welcome kbd,
-.prompt > span,
-.compose-area .caret,
-.routing-label,
-.team,
-.reply-head,
 .term > header,
 .term-task,
 .no-term pre,
-.inspector > header small,
-.chat-nav footer .daemon,
-.view-tabs,
 .git-cell b,
 .git-commit-row small,
 .git-refs,
 .git-file button small,
 .git-main-head small,
 .git-idle pre,
-.git-missing pre,
-.plan-usage .limits {
+.git-missing pre {
   font-family: var(--mono);
-}
-.wordmark {
-  letter-spacing: -0.04em;
-}
-.wordmark span {
-  text-shadow: 0 0 12px color-mix(in srgb, var(--accent) 70%, transparent);
-}
-.compose-area form:focus-within {
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
-}
-.chat-desk .send {
-  box-shadow: 0 0 14px color-mix(in srgb, var(--accent) 30%, transparent);
-}
-.term[data-state="running"] {
-  box-shadow:
-    0 0 0 1px color-mix(in srgb, var(--ok) 25%, transparent),
-    0 0 18px color-mix(in srgb, var(--ok) 8%, transparent);
-}
-/* ── Agents panel hidden: the chat takes the width ───────────────────── */
-
-.chat-desk[data-agents="hidden"] {
-  grid-template-columns: clamp(200px, 16vw, 252px) minmax(0, 1fr);
-}
-.chat-desk .agents-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-3);
-  margin-left: auto;
-  padding: var(--space-1) var(--space-5);
-  border: 1px solid var(--line);
-  color: var(--muted);
-  font: var(--text-xs) / 1.6 var(--mono);
-}
-.chat-desk .agents-toggle .signal {
-  margin: 0;
 }
 
 /* ── Agent windows ───────────────────────────────────────────────────── */
@@ -1290,9 +1692,9 @@
 .route-card {
   margin-top: var(--space-2);
   padding: var(--space-4) var(--space-5);
-  background: color-mix(in srgb, var(--accent) 5%, var(--panel));
-  border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--line));
-  border-radius: var(--radius-sm);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
   font: var(--text-xs) / 1.65 var(--mono);
 }
 .route-head {
@@ -1330,7 +1732,6 @@
 }
 .route-roster li[data-scan] {
   color: var(--text);
-  text-shadow: 0 0 10px color-mix(in srgb, var(--accent) 60%, transparent);
 }
 .route-line {
   display: grid;
@@ -1367,36 +1768,25 @@
 .route-line[data-tone="warn"] .route-value {
   color: var(--warn);
 }
-.chat-desk .access-toggle {
-  padding: var(--space-1) var(--space-4);
-  border: 1px solid var(--line);
-  color: var(--muted);
-  font: var(--text-xs) / 1.6 var(--mono);
-}
-.chat-desk .access-toggle[aria-pressed="true"] {
-  border-color: var(--warn);
-  color: var(--warn);
-  background: color-mix(in srgb, var(--warn) 10%, transparent);
-}
 
-/* ── Turn footer, suggestions ────────────────────────────────────────── */
+/* ── Turn footer ─────────────────────────────────────────────────────── */
 
 .turn-meta {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-5);
-  margin-top: var(--space-4);
   color: var(--dim);
-  font: var(--text-xs) / 1.6 var(--mono);
+  font-size: var(--text-xs);
 }
 .chat-desk .turn-meta button {
-  padding: 0 var(--space-4);
+  padding: var(--space-1) var(--space-4);
   border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
   color: var(--muted);
   font: inherit;
 }
-.chat-desk .turn-meta button:hover {
-  border-color: var(--accent);
+.chat-desk .turn-meta button:hover:not(:disabled) {
   color: var(--text);
 }
 .diff-chip ins {
@@ -1407,68 +1797,57 @@
   color: var(--bad);
   text-decoration: none;
 }
-.suggestions {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: var(--space-4);
-  margin-top: var(--space-8);
-}
-.chat-desk .suggestions button {
-  padding: var(--space-5) var(--space-6);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--panel);
-  color: var(--muted);
-  text-align: left;
-  line-height: var(--leading-tight);
-}
-.chat-desk .suggestions button:hover {
-  border-color: var(--accent);
-  color: var(--text);
-  background: var(--panel-2);
-}
-.welcome {
-  max-width: 58ch;
-}
+
 /* ── Narrow windows ───────────────────────────────────────────────────── */
 
+/* Below this the side panel would squeeze the thread under its minimum, so
+   it floats over the thread instead of sitting beside it. */
 @media (max-width: 1100px) {
-  .chat-desk {
-    grid-template-columns: 188px minmax(300px, 1fr) minmax(300px, 1fr);
+  .workspace-body[data-side] {
+    position: relative;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .workspace-body[data-side] > .resizer {
+    display: none;
+  }
+  .workspace-body[data-side] > .side-panel {
+    position: absolute;
+    inset: 0 0 0 auto;
+    width: min(92%, var(--side-w, 520px));
+    border-left: 1px solid var(--line);
+    box-shadow: var(--shadow-menu);
+    z-index: 2;
   }
 }
 @media (max-width: 760px) {
-  .chat-desk {
-    display: flex;
-    flex-direction: column;
-    height: auto;
-    min-height: 100dvh;
-    overflow: visible;
+  /* The sidebar floats over the thread instead of taking a column, and
+     starts closed (see `ChatDesk`); the header's ☰ opens it. */
+  .chat-desk,
+  .chat-desk[data-sidebar="hidden"] {
+    grid-template-columns: minmax(0, 1fr);
   }
   .chat-nav {
-    border-right: 0;
-    border-bottom: 1px solid var(--line);
+    position: fixed;
+    inset: 0 auto 0 0;
+    width: min(86vw, 300px);
+    z-index: 5;
+    box-shadow: var(--shadow-modal);
   }
-  .chat-list {
-    max-height: 120px;
+  .chat-desk[data-sidebar="hidden"] .chat-nav {
+    display: none;
   }
-  .chat-stage {
-    height: 70dvh;
-    min-height: 420px;
+  .workspace {
+    grid-column: 1;
   }
-  .inspector {
-    border-left: 0;
-    border-top: 1px solid var(--line);
-  }
-  .term-grid {
-    height: auto;
+  .pane-toggle .label {
+    display: none;
   }
 }
 
 /* ── Settings dialog (ProviderSettings) ───────────────────────────────── */
 
 .modal {
-  font-family: var(--mono);
+  font-family: var(--sans);
 }
 .modal h3 {
   font-size: var(--text-lg);
@@ -1485,7 +1864,7 @@
 .settings-group h3,
 .settings-group h4 {
   margin: 0;
-  color: var(--accent);
+  color: var(--text);
 }
 .settings-group p {
   margin: 0;
@@ -1600,7 +1979,7 @@
   color: var(--accent);
   border-color: var(--accent);
 }
-.compose-area[data-dragging] form {
+.compose-box[data-dragging] {
   border-color: var(--accent);
   border-style: dashed;
 }

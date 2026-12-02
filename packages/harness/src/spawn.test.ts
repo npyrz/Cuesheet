@@ -177,6 +177,23 @@ describe("run", () => {
     expect(result.code).toBe(3);
   });
 
+  it("streams without retaining a copy when asked not to capture", async () => {
+    const out: string[] = [];
+    const err: string[] = [];
+    const result = await run(
+      process.execPath,
+      ["-e", "console.log('o');console.error('e')"],
+      {
+        captureStdout: false,
+        captureStderr: false,
+        onStdout: (l) => out.push(l),
+        onStderr: (l) => err.push(l),
+      },
+    );
+    expect([out, err]).toEqual([["o"], ["e"]]);
+    expect([result.stdout, result.stderr]).toEqual(["", ""]);
+  });
+
   it("resolves rather than rejecting on a non-zero exit", async () => {
     // A harness CLI exiting 1 is a result to map onto an event, not a throw.
     const result = await run(process.execPath, ["-e", "process.exit(1)"]);

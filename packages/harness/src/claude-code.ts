@@ -516,8 +516,12 @@ function mapSystem(ev: Record<string, unknown>): HarnessEvent[] {
   // run. Rendering them would bury the actual output.
   if (ev["subtype"] === "thinking_tokens") return [];
   if (ev["subtype"] === "init") {
+    // A structured event, not text. It used to be `Started <model>.` as a
+    // text chunk, and text is what a chat answer is assembled from — so every
+    // Claude-led answer opened with the banner. The resolved model is still
+    // worth showing (an unpinned seat says "sonnet"; this says which one).
     const model = typeof ev["model"] === "string" ? ev["model"] : "unknown";
-    return [{ t: "text", chunk: `Started ${model}.\n` }];
+    return [{ t: "tool", name: "agent.model", input: { model } }];
   }
   return [];
 }

@@ -201,8 +201,18 @@ export function registerChatRoutes(
                   : Promise.resolve(""),
               ])
             : [];
-          const plan: ChatPlan = ask
-            ? await chooseTeam(
+          const keywordPlan = (): ChatPlan =>
+            planChat(prompt, seats, {
+              team: team ?? true,
+              capped,
+              ...(model && { model }),
+              ...(context && { context }),
+            });
+          let plan: ChatPlan;
+          if (!ask) plan = keywordPlan();
+          else {
+            try {
+              plan = await chooseTeam(
                 // Names and types only, so an image question is not routed to
                 // a seat that cannot look at one. Not given to `planChat`,
                 // whose keyword classifier would read a file name as a task.
@@ -217,13 +227,27 @@ export function registerChatRoutes(
                 ask,
                 gpu,
                 full,
-              )
-            : planChat(prompt, seats, {
-                team: team ?? true,
-                capped,
-                ...(model && { model }),
-                ...(context && { context }),
-              });
+              );
+            } catch (error) {
+              // 503 is "no router answered", not "this cannot be done": every
+              // coordinator timed out or returned junk. The keyword router
+              // still knows which seat can act, so the turn runs on it rather
+              // than failing a task that had a perfectly good agent waiting.
+              // A 409 (nothing connected that could do this) stays an error,
+              // and so does a full-access turn: its guarantee of a lead that
+              // can act is `chooseTeam`'s, and the keyword router does not
+              // make it.
+              if (!(error instanceof ChatError) || error.status !== 503 || full)
+                throw error;
+              const fallback = keywordPlan();
+              plan = {
+                ...fallback,
+                reason:
+                  fallback.reason +
+                  " (The routing model did not answer in time, so the built-in router chose.)",
+              };
+            }
+          }
           const modelLayers: Record<string, number> = {};
           for (const s of [
             ...plan.agents.map((a) => a.station),

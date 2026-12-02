@@ -164,12 +164,12 @@ export function LaunchSurface({
 
         {onUpdates && (
           <button type="button" className="ghost" onClick={onUpdates}>
-            check for updates
+            Check for updates
           </button>
         )}
         {onDiagnostics && (
           <button type="button" className="ghost" onClick={onDiagnostics}>
-            local diagnostics
+            Local diagnostics
           </button>
         )}
 

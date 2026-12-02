@@ -110,6 +110,55 @@ describe("project chat", () => {
       }
     },
   );
+  it("falls back to the built-in router when no routing model answers", async () => {
+    const home = await mkdtemp(join(tmpdir(), "cuesheet-chat-fallback-"));
+    const root = join(home, "repo");
+    await mkdir(root);
+    await writeFile(join(root, "cuesheet.toml"), "[desk]\nname='Fallback'\n");
+    const provider = (id: string): Harness => ({
+      ...createMockHarness(),
+      id,
+      vendor: id,
+      probe: async () => ({ installed: true, authed: true }),
+      run: async (ctx) => {
+        ctx.emit({ t: "text", chunk: "done by " + ctx.stationId });
+        return { status: "done", cost: { tokensIn: 1, tokensOut: 1 } };
+      },
+    });
+    const d = await startDaemon({
+      ...harnessRuntime({
+        registry: createHarnessRegistry(["codex"].map(provider)),
+      }),
+      // Every coordinator answers with something that is not a route.
+      askModel: async () => "I would rather not.",
+      env: { homedir: home, platform: process.platform },
+      cwd: root,
+      port: 0,
+      writeLockFile: false,
+    });
+    const base = "/projects/" + d.defaultProject!.project.id;
+    try {
+      const turn = await d.app.inject({
+        method: "POST",
+        url: base + "/chat-turns",
+        payload: { prompt: "Fix the failing test" },
+      });
+      expect(turn.statusCode).toBe(202);
+      const run = turn.json<Run>();
+      expect(run.chat?.reason).toContain("built-in router");
+      expect(run.chat?.agents.at(-1)?.station.harness).toBe("codex");
+      await d.defaultProject!.queue.idle();
+      // A full-access turn keeps its guarantee and fails loudly instead.
+      const full = await d.app.inject({
+        method: "POST",
+        url: base + "/chat-turns",
+        payload: { prompt: "Fix the failing test", access: "full" },
+      });
+      expect(full.statusCode).toBe(503);
+    } finally {
+      await d.close();
+    }
+  });
   it("routes around capped providers and refuses a local worker for edits", () => {
     const stations = [
       { id: "a", harness: "codex", role: "engineer" as const },

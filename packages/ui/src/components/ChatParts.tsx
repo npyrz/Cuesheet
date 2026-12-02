@@ -24,7 +24,7 @@ export function useTick(on: boolean, ms: number): number {
   return n;
 }
 
-// ── Terminal output ─────────────────────────────────────────────────────────
+// ── Agent output: what each agent ran. Not the user's own terminal pane. ────
 
 function finishLine(input: unknown): string {
   const { status, error } = (input ?? {}) as {
@@ -48,6 +48,8 @@ function eventLine(e: RunEvent): string {
         return String(input.output) + "\n";
       if (e.name === "stderr" || e.name === "tool.result")
         return "\n" + String(e.input) + "\n";
+      if (e.name === "agent.model")
+        return "  model " + String(input?.model ?? "unknown") + "\n";
       if (e.name === "agent.started")
         return "▶ " + String(input?.model ?? "agent") + " started\n";
       if (e.name === "agent.finished") return "\n■ " + finishLine(e.input);
@@ -85,7 +87,7 @@ function agentState(lines: RunEvent[], run: Run): AgentState {
  * belongs to the run being shown: a new turn opens every window again,
  * because a closed window on the last turn says nothing about this one.
  */
-export const Terminals = memo(function Terminals({
+export const AgentOutput = memo(function AgentOutput({
   run,
   events,
 }: {
@@ -108,7 +110,6 @@ export const Terminals = memo(function Terminals({
   if (!run?.chat)
     return (
       <div className="no-term">
-        <pre aria-hidden="true">{"$ cuesheet agents\n  (idle)\n\n_"}</pre>
         <p>No agents running</p>
         <small>
           Send a task and the coordinator opens a window here for each agent it
@@ -203,7 +204,7 @@ export const Terminals = memo(function Terminals({
                 {!folded && (
                   <pre
                     tabIndex={0}
-                    aria-label={assignment + " terminal"}
+                    aria-label={assignment + " output"}
                     ref={(node) => {
                       if (node && document.activeElement !== node)
                         node.scrollTop = node.scrollHeight;

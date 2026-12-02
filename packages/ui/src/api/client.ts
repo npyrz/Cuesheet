@@ -23,6 +23,7 @@ import type {
   PendingMemory,
 } from "@cuesheet/core";
 import { apiUrl } from "./base.js";
+import type { TerminalInfo } from "../terminal.js";
 
 export interface StationView {
   station: Station;
@@ -359,4 +360,37 @@ export async function answerStandby(
     method: "POST",
     body: JSON.stringify({ answer }),
   });
+}
+
+// ── Terminal ────────────────────────────────────────────────────────────────
+
+const terminalPath = (project: string, id?: string) =>
+  scope(project) + "/terminals" + (id ? "/" + encodeURIComponent(id) : "");
+
+export const listTerminals = (project: string) =>
+  request<{ terminals: TerminalInfo[] }>(terminalPath(project)).then(
+    (r) => r.terminals,
+  );
+export const createTerminal = (project: string) =>
+  request<TerminalInfo>(terminalPath(project), {
+    method: "POST",
+    body: "{}",
+  });
+export const runInTerminal = (project: string, id: string, command: string) =>
+  request<TerminalInfo>(terminalPath(project, id) + "/input", {
+    method: "POST",
+    body: JSON.stringify({ command }),
+  });
+export const stopTerminal = (project: string, id: string) =>
+  request<{ stopped: boolean }>(terminalPath(project, id) + "/stop", {
+    method: "POST",
+    body: "{}",
+  });
+/** 204 on success, so not through `request`, which expects a JSON body. */
+export async function closeTerminal(project: string, id: string) {
+  const response = await fetch(apiUrl(terminalPath(project, id)), {
+    method: "DELETE",
+  });
+  if (!response.ok && response.status !== 404)
+    throw new ApiError(response.status, await errorText(response));
 }

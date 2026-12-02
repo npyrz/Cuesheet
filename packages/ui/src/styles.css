@@ -42,19 +42,20 @@
   --n-0: #ffffff;
   --n-1: #f6f7f9;
   --n-2: #f0f2f5;
-  --n-3: #dde6f3;
+  --n-3: #ececec;
   --n-4: #d9dee5;
-  --n-5: #aebbd0;
-  --n-6: #8394ad;
-  --n-7: #56667e;
-  /* The dark end is a deep navy rather than neutral grey: the workspace is
-     a wall of terminals, and a cool ground keeps the blue accent and the
-     green/red diff colours readable without glare over a long session. */
-  --n-8: #1d2a3d;
-  --n-9: #131d2c;
-  --n-10: #0e1622;
-  --n-11: #0a111b;
-  --n-12: #070c14;
+  --n-5: #b4b4b4;
+  --n-6: #8f8f8f;
+  --n-7: #5f5f5f;
+  /* The dark end is neutral graphite. It used to be a deep navy; the
+     release restyle moved to the quiet, near-monochrome ground of the
+     coding-agent apps people already work in, where colour is reserved
+     for state (running, failed, added, removed) and never for chrome. */
+  --n-8: #2a2a2a;
+  --n-9: #212121;
+  --n-10: #1b1b1b;
+  --n-11: #161616;
+  --n-12: #101010;
 
   /* Each hue has a light step for dark backgrounds and a dark step for light
      ones. Two steps rather than a full ramp because two is what is used —
@@ -116,6 +117,8 @@
   --radius-sm: 4px;
   --radius-md: 6px;
   --radius: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 20px;
   --radius-pill: 999px;
   --shadow-menu: 0 12px 32px rgb(0 0 0 / 35%);
   --shadow-modal: 0 24px 64px rgb(0 0 0 / 45%);
@@ -134,15 +137,23 @@
   /* ── Roles, dark ────────────────────────────────────────────────────
      Dark is the default: the viewer's OS decides, and a control surface that
      ignores that reads as a web page in a window. */
-  --bg: var(--n-12);
-  --panel: var(--n-10);
+  /* The thread sits on `--bg`; the sidebar and side panel recede onto
+     `--panel`; `--raised` is anything that floats above the thread — the
+     composer, menus, the user's own message. */
+  --bg: var(--n-11);
+  --panel: var(--n-12);
   --panel-2: var(--n-9);
+  --raised: var(--n-10);
   --line: var(--n-8);
   --text: var(--n-3);
   --muted: var(--n-6);
   --dim: var(--n-7);
   --accent: var(--blue-4);
   --on-accent: var(--n-12);
+  /* The one filled button per surface (send, open) is light-on-dark rather
+     than blue: blue stays the colour of focus and links. */
+  --primary: var(--n-3);
+  --on-primary: var(--n-12);
   --info: var(--cyan-4);
   --ok: var(--green-4);
   --warn: var(--amber-4);
@@ -210,7 +221,7 @@ input:not([type="checkbox"], [type="radio"], [type="range"]):focus {
   gap: var(--space-6);
   padding: var(--space-5) var(--space-7);
   border-bottom: 1px solid var(--line);
-  background: var(--panel);
+  background: var(--raised);
   position: sticky;
   top: 0;
   z-index: var(--z-topbar);
@@ -259,13 +270,13 @@ input:not([type="checkbox"], [type="radio"], [type="range"]):focus {
   align-items: center;
   gap: var(--space-5);
   padding: var(--space-4) var(--space-7);
-  background: color-mix(in srgb, var(--bad) 16%, var(--panel));
+  background: color-mix(in srgb, var(--bad) 16%, var(--raised));
   border-bottom: 1px solid var(--line);
   color: var(--text);
 }
 
 .banner.warn {
-  background: color-mix(in srgb, var(--warn) 14%, var(--panel));
+  background: color-mix(in srgb, var(--warn) 14%, var(--raised));
 }
 
 /* ── Launch surface ──────────────────────────────────────────────────────── */
@@ -358,7 +369,7 @@ input:not([type="checkbox"], [type="radio"], [type="range"]):focus {
 }
 
 .recent-open:hover:not(:disabled) {
-  background: var(--panel);
+  background: var(--raised);
 }
 
 /*
@@ -435,7 +446,7 @@ input:not([type="checkbox"], [type="radio"], [type="range"]):focus {
   padding: var(--space-4) var(--space-6);
   border: 1px solid color-mix(in srgb, var(--ok) 45%, var(--line));
   border-radius: var(--radius);
-  background: color-mix(in srgb, var(--ok) 8%, var(--panel));
+  background: color-mix(in srgb, var(--ok) 8%, var(--raised));
 }
 
 .memory-sync {
@@ -445,7 +456,7 @@ input:not([type="checkbox"], [type="radio"], [type="range"]):focus {
   padding: var(--space-6);
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  background: var(--panel);
+  background: var(--raised);
 }
 
 .memory-sync h2,
@@ -501,7 +512,7 @@ input:not([type="checkbox"], [type="radio"], [type="range"]):focus {
   border: 1px solid var(--line);
   border-left: 3px solid var(--warn);
   border-radius: var(--radius);
-  background: var(--panel);
+  background: var(--raised);
 }
 
 .memory-card label {
@@ -569,7 +580,7 @@ input:not([type="checkbox"], [type="radio"], [type="range"]):focus {
   flex-wrap: wrap;
   gap: var(--space-4) var(--space-9);
   padding: var(--space-4) var(--space-7);
-  background: var(--panel);
+  background: var(--raised);
   border-bottom: 1px solid var(--line);
   font-size: var(--text-sm);
 }
@@ -701,9 +712,9 @@ button:disabled {
 }
 
 button.primary {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--on-accent);
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--on-primary);
   font-weight: 600;
 }
 
@@ -756,7 +767,7 @@ button.link {
 .notice[data-kind="error"] {
   color: var(--text);
   border-color: color-mix(in srgb, var(--bad) 45%, var(--line));
-  background: color-mix(in srgb, var(--bad) 8%, var(--panel));
+  background: color-mix(in srgb, var(--bad) 8%, var(--raised));
 }
 
 .notice-title {
@@ -836,7 +847,7 @@ button.link {
   left: var(--space-1);
   z-index: var(--z-skip);
   padding: var(--space-4) var(--space-6);
-  background: var(--panel);
+  background: var(--raised);
   color: var(--text);
   border: 1px solid var(--accent);
   border-radius: var(--radius);
@@ -869,7 +880,7 @@ main:focus {
 
 .modal {
   width: min(620px, 100%);
-  background: var(--panel);
+  background: var(--raised);
   border: 1px solid var(--line);
   border-radius: var(--radius);
   box-shadow: var(--shadow-modal);

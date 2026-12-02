@@ -141,6 +141,12 @@ export interface SpawnOptions {
   timeoutMs?: number;
   /** Streaming consumers can skip retaining another complete copy of stdout. */
   captureStdout?: boolean;
+  /**
+   * The same for stderr. A terminal running a dev server for hours streams
+   * every line to its own bounded backlog; a second, unbounded copy here
+   * would grow the daemon for as long as the server ran.
+   */
+  captureStderr?: boolean;
   onStdout?: (line: string) => void;
   onStderr?: (line: string) => void;
   host?: HostEnv;
@@ -213,7 +219,7 @@ export function run(
       options.onStdout?.(line);
     });
     const errLines = lineReader((line) => {
-      stderr += `${line}\n`;
+      if (options.captureStderr !== false) stderr += `${line}\n`;
       options.onStderr?.(line);
     });
 

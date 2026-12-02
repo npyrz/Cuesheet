@@ -207,7 +207,7 @@ async function createWindow(port: number): Promise<void> {
     title: windowTitle(activeProject),
     // Painted before the renderer has any CSS, so a dark Desk does not flash
     // white on every launch.
-    backgroundColor: "#0d0d0f",
+    backgroundColor: "#161616",
     show: false,
     webPreferences: {
       preload: join(__dirname, "preload.cjs"),

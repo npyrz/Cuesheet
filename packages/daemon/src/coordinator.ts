@@ -186,6 +186,109 @@ export function modelCaller(probe: HarnessProber): AskModel {
     }
   };
 }
+/**
+ * How long each coordinator took to route, remembered for the daemon's life.
+ *
+ * The order used to be fixed: a local model first, because it is free. On a
+ * machine where that model does not fit in VRAM it routes on the CPU — a
+ * 14B model took 25 s on the GPU this was measured on, against about 4 s for
+ * Claude's smallest tier — and every turn paid that before any agent
+ * started. A free router that makes each turn six times slower is not the
+ * cheap option, so a coordinator that has proven slow is tried after the
+ * others. Unmeasured ones keep their place: nothing is demoted on a guess.
+ */
+export interface RouteLatency {
+  record(key: string, ms: number): void;
+  get(key: string): number | undefined;
+}
+
+/** Above this a coordinator counts as slow and yields its turn. */
+export const SLOW_ROUTE_MS = 8_000;
+/** One coordinator's budget. A route is a few hundred tokens of JSON. */
+export const ROUTE_TIMEOUT_MS = 30_000;
+
+/**
+ * How long a measurement counts. A demoted coordinator is only tried when the
+ * others fail, so without an expiry one cold start would cost the free router
+ * for the rest of the daemon's life. After this it is unmeasured again, keeps
+ * its usual place, and the next route re-samples it.
+ */
+export const ROUTE_LATENCY_TTL_MS = 15 * 60_000;
+
+export function createRouteLatency(now: () => number = Date.now): RouteLatency {
+  const seen = new Map<string, { ms: number; at: number }>();
+  const live = (key: string) => {
+    const entry = seen.get(key);
+    if (entry && now() - entry.at > ROUTE_LATENCY_TTL_MS) {
+      seen.delete(key);
+      return undefined;
+    }
+    return entry;
+  };
+  return {
+    record(key, ms) {
+      const last = live(key)?.ms;
+      // Weighted to the newest, so one slow sample among fast ones fades.
+      seen.set(key, {
+        ms: last === undefined ? ms : last * 0.4 + ms * 0.6,
+        at: now(),
+      });
+    },
+    get: (key) => live(key)?.ms,
+  };
+}
+
+export const routeKey = (s: Station) => s.harness + "/" + (s.model ?? "");
+
+/** Fast and unmeasured first, in their given order; then slow, fastest first. */
+export function orderByLatency(
+  choices: readonly Station[],
+  latency: RouteLatency,
+): Station[] {
+  const slow = (s: Station) => (latency.get(routeKey(s)) ?? 0) > SLOW_ROUTE_MS;
+  return [
+    ...choices.filter((s) => !slow(s)),
+    ...choices
+      .filter(slow)
+      .sort((a, b) => latency.get(routeKey(a))! - latency.get(routeKey(b))!),
+  ];
+}
+
+const sharedLatency = createRouteLatency();
+
+/**
+ * A prompt that is about the workspace: it asks to read or go through files,
+ * or names one. A router that calls that a text-only "answer" sends it to a
+ * model that cannot open a file, which then answers from the file *name* —
+ * correct by luck at best. Measured: "what does server.mjs do?" was routed to
+ * a local model that described a file it never read.
+ */
+export function readsWorkspace(prompt: string): boolean {
+  // Library names that look like files ("Node.js", "Next.js") are about the
+  // world, not the workspace, and code pasted into the prompt can be answered
+  // from the prompt — so bare "code" and "source" are not workspace words,
+  // and a fenced block is removed before looking for file names.
+  const text = prompt
+    .replace(/```[\s\S]*?(?:```|$)/g, " ")
+    .replace(
+      /\b(?:node|next|nuxt|vue|react|express|three|chart|d3|deno|ember|backbone|socket\.io)\.js\b/gi,
+      " ",
+    );
+  return (
+    /\b(?:read|open|look (?:at|through)|inspect|scan|list|go through|summari[sz]e|explain|review|describe|walk me through)\b[^.?!\n]*\b(?:files?|repo|repository|codebase|project|director(?:y|ies)|folders?)\b/i.test(
+      text,
+    ) ||
+    /\b[\w./-]+\.(?:[cm]?[jt]sx?|py|rs|go|java|kt|swift|json|toml|ya?ml|md|css|scss|html?|c|cc|cpp|h|hpp|cs|rb|php|sh|ps1|sql)\b/i.test(
+      text,
+    ) ||
+    // A path into the tree. Only explicit ones: "and/or" and "client/server"
+    // have a slash too.
+    /(?:^|[\s`'"(])(?:\.{1,2}\/|(?:src|lib|app|apps|packages|tests?|docs|scripts|components|pages|public)\/)[\w.-]/i.test(
+      text,
+    )
+  );
+}
+
 export async function chooseTeam(
   prompt: string,
   context: string,
@@ -197,17 +300,24 @@ export async function chooseTeam(
    * repo), so the lead must be a CLI that can act, whatever the router says.
    */
   needsTools = false,
+  options: { latency?: RouteLatency; timeoutMs?: number } = {},
 ): Promise<ChatPlan> {
+  const latency = options.latency ?? sharedLatency;
+  const timeoutMs = options.timeoutMs ?? ROUTE_TIMEOUT_MS;
   if (!eligible.length)
     throw new ChatError(
       409,
       "Connect a provider or install an Ollama model in Project settings.",
     );
-  const choices = [...eligible]
-    .reverse()
-    .sort(
-      (a, b) => Number(b.harness === "ollama") - Number(a.harness === "ollama"),
-    );
+  const choices = orderByLatency(
+    [...eligible]
+      .reverse()
+      .sort(
+        (a, b) =>
+          Number(b.harness === "ollama") - Number(a.harness === "ollama"),
+      ),
+    latency,
+  );
   const roster = eligible.map((s, i) => ({
     id: i,
     provider: s.harness,
@@ -234,14 +344,22 @@ export async function chooseTeam(
   for (const coordinator of choices) {
     if (attempted.has(coordinator.harness)) continue;
     attempted.add(coordinator.harness);
+    const started = Date.now();
     try {
-      const raw = await ask(
-        coordinator,
-        brief,
-        true,
-        undefined,
-        await gpu(coordinator),
-      );
+      let raw: string;
+      try {
+        raw = await ask(
+          coordinator,
+          brief,
+          true,
+          AbortSignal.timeout(timeoutMs),
+          await gpu(coordinator),
+        );
+      } finally {
+        // Recorded whether it answered, failed or timed out: a coordinator
+        // that hangs is the slowest kind, not an unmeasured one.
+        latency.record(routeKey(coordinator), Date.now() - started);
+      }
       const start = raw.indexOf("{"),
         end = raw.lastIndexOf("}");
       const plan = JSON.parse(raw.slice(start, end + 1)) as {
@@ -275,10 +393,14 @@ export async function chooseTeam(
         /\b(?:read.only (?:task|review)|do not (?:edit|modify|change|write)|without (?:editing|modifying|changing))\b/i.test(
           command,
         ) || /^(?:explain|plan|how|review|describe|why)\b/i.test(command);
+      const routed = plan.kind as "edit" | "inspect" | "answer";
+      const upgraded =
+        !(requestsEdit && !readOnly) &&
+        routed === "answer" &&
+        readsWorkspace(command) &&
+        eligible.some((s) => s.harness !== "ollama");
       const asked =
-        requestsEdit && !readOnly
-          ? "edit"
-          : (plan.kind as "edit" | "inspect" | "answer");
+        requestsEdit && !readOnly ? "edit" : upgraded ? "inspect" : routed;
       // With no workspace agent at all, a small local router's "inspect" — or an
       // "edit" the prompt never asked for — is usually a writing task it misread. Refusing it outright leaves a
       // local-only setup unable to answer anything; answering from the chat
@@ -338,9 +460,16 @@ export async function chooseTeam(
       // pick was refused and another seat substituted, the substitute keeps
       // its defaults rather than inheriting a choice made for something else.
       const kept = lead === eligible[plan.lead];
+      // Except when the substitution is ours: the router judged the task a
+      // quick answer, which is a statement about its size even though it got
+      // the seat wrong. Untuned, a Claude seat runs its default tier — the
+      // one-sentence file question that motivated `readsWorkspace` ran on
+      // Opus. Mid tier, low effort: enough to read a few files properly.
       const tunedLead = kept
         ? tuneSeat(lead, plan.lead_model, plan.lead_effort)
-        : lead;
+        : upgraded
+          ? tuneSeat(lead, "sonnet", "low")
+          : lead;
       agents.push({
         assignment: "lead",
         station:

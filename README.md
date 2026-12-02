@@ -21,7 +21,8 @@ The current source is building toward `v0.5.0-beta`; it is not a beta release ye
 | Area | Current source |
 |---|---|
 | Daemon and Desk | Working: HTTP/WebSocket daemon, Electron app, React UI, queues, live streams, durable run records in a per-project SQLite store |
-| Chat workspace | Durable project chats with image and file attachments, a live routing card that shows the coordinator's roster and then its recorded decision (lead, helpers, each model and effort, and why), per-agent terminal windows you can minimize, maximize or close, and per-message opt-in full access. Projects new to Cuesheet start from their own `AGENTS.md`/`CLAUDE.md`. Effort flags are unit-tested; a live run with each provider is still pending |
+| Chat workspace | Durable project threads with image and file attachments, a live routing card that shows the coordinator's roster and then its recorded decision (lead, helpers, each model and effort, and why), per-agent output windows you can minimize, maximize or close, and per-message opt-in full access. Projects new to Cuesheet start from their own `AGENTS.md`/`CLAUDE.md`. Routing remembers each coordinator's speed for 15 minutes and tries a proven-slow one last; if no router answers, the built-in keyword router picks instead of failing the turn. Run live on Windows on 2026-12-01: Claude Code led inspect, edit, stop and attachment turns (Haiku/low, Sonnet/medium and Opus, so Claude's effort flag was exercised); Ollama and Codex routed, and Ollama answered a text-only turn. **Codex has not led a turn live, so its effort flag is still unexercised** |
+| Terminal and browser | A project terminal drawer (Ctrl+J) runs commands in the project folder through the daemon, with tabs, history, stop, and `cd` that sticks. It is a command runner, not a PTY: stdin is closed, so password prompts and full-screen programs do not work. A browser panel (Ctrl+Shift+B) previews pages in a sandboxed frame; local dev servers the terminal prints become one-click links. Many public sites refuse to be framed, so **Open in your browser** is always one click away. Exercised on Windows in the Vite-served Desk; the packaged Electron app has not been run with them |
 | Source control | A git view beside chat: changes with per-file diffs, history, branches, fetch/pull/push, publishing, GitHub pull requests through `gh`, and commit messages drafted by a local Ollama model. No force push or reset |
 | Local hardware | Windows CPU/RAM and NVIDIA GPU telemetry, device offload profiles, and llmfit model recommendations |
 | Harnesses | Claude Code and Codex run real work; Ollama is supported for the `worker` role, with a fixed context window, thinking off, and a no-false-claims system prompt |
@@ -40,9 +41,15 @@ For exact completion criteria and the next build step, see [PLAN-STEP.MD](PLAN-S
 
 ## Windows chat workspace
 
-Open a project, choose **New chat**, and describe the task. A routing model selects the lead and up to two read-only helpers from connected providers. The router assigns each helper a specific task, respects project permissions and usage caps, and summarizes the findings in chat. Agent output streams into separate terminals on the right.
+Open a project, choose **New thread**, and describe the task. A routing model selects the lead and up to two read-only helpers from connected providers. The router assigns each helper a specific task, respects project permissions and usage caps, and summarizes the findings in the thread.
 
-The left sidebar holds projects and durable conversations. The center shows the selected chat and composer. **View output** selects a turn in the right-side terminal panel, including its commands, file events and model output. **Project settings** shows provider readiness, configuration warnings, updates and diagnostics.
+The sidebar holds **New thread**, **Changes** (the git view), shared memory, this project's threads and your other projects. The centre is the thread and its composer. Three panels open from the header, and each remembers whether it was open:
+
+- **Agents** (Ctrl+Shift+A): one output window per agent on the selected turn — its commands, file events and model output.
+- **Browser** (Ctrl+Shift+B): a preview of any http(s) page, beside the thread.
+- **Terminal** (Ctrl+J): a drawer under the thread. Each tab is a shell session kept by the daemon, so hiding the drawer or closing the window does not stop a dev server; quitting Cuesheet does. Ctrl+C stops the running command, ↑/↓ recall history, `clear` clears the screen.
+
+**Project settings** shows provider readiness, configuration warnings, updates and diagnostics.
 
 - Windows can use a dedicated standalone Codex installation via `npm install --prefix "$env:LOCALAPPDATA/Cuesheet/tools" @openai/codex` in PowerShell. Set `CUESHEET_CODEX_BIN` to select a specific executable.
 - **Project settings** connects Claude Code and Codex using their browser sign-in. In **Ollama library**, install a tag, remove a model, or find coding models matched to this PC by [llmfit](https://github.com/AlexsJones/llmfit). Windows x64 fetches a checksum-verified copy on first use if llmfit is missing.

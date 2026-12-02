@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { Station } from "@cuesheet/core";
-import { chooseTeam } from "./coordinator.js";
+import {
+  chooseTeam,
+  createRouteLatency,
+  orderByLatency,
+  readsWorkspace,
+  ROUTE_LATENCY_TTL_MS,
+  routeKey,
+} from "./coordinator.js";
 import { gpuLayersFor, validTag } from "./local-models.js";
 const seats: Station[] = [
   {
@@ -160,6 +167,140 @@ describe("automatic task routing", () => {
       harness: "codex",
       role: "engineer",
     });
+  });
+  it("sends a question about a file to a seat that can read it", async () => {
+    // Measured: the router called this an "answer" and a local model then
+    // described server.mjs from its name alone.
+    const plan = await chooseTeam(
+      "In one sentence, what does server.mjs do?",
+      "",
+      seats,
+      async () => '{"kind":"answer","lead":0,"helpers":[],"reason":"r"}',
+      gpu,
+    );
+    expect(plan.kind).toBe("inspect");
+    expect(plan.agents.at(-1)?.station).toMatchObject({
+      harness: "codex",
+      role: "reviewer",
+    });
+    const general = await chooseTeam(
+      "Explain recursion",
+      "",
+      seats,
+      async () => '{"kind":"answer","lead":0,"helpers":[],"reason":"r"}',
+      gpu,
+    );
+    expect(general.agents.at(-1)?.station.harness).toBe("ollama");
+  });
+  it("tries a coordinator that has proven slow after the others", async () => {
+    const latency = createRouteLatency();
+    const asked: string[] = [];
+    const ask = async (s: Station) => {
+      asked.push(s.harness);
+      return '{"kind":"answer","lead":0,"helpers":[],"reason":"r"}';
+    };
+    await chooseTeam("Explain recursion", "", seats, ask, gpu, false, {
+      latency,
+    });
+    expect(asked).toEqual(["ollama"]);
+    latency.record("ollama/qwen3:1.7b", 25_000);
+    const plan = await chooseTeam(
+      "Explain recursion",
+      "",
+      seats,
+      ask,
+      gpu,
+      false,
+      { latency },
+    );
+    expect(asked).toEqual(["ollama", "codex"]);
+    expect(plan.coordinator?.harness).toBe("codex");
+  });
+  it("gives up on a coordinator that hangs and records it as slow", async () => {
+    const latency = createRouteLatency();
+    const plan = await chooseTeam(
+      "Explain recursion",
+      "",
+      seats,
+      (s, _brief, _json, signal) =>
+        s.harness === "ollama"
+          ? new Promise<string>((_resolve, reject) =>
+              signal?.addEventListener("abort", () =>
+                reject(new Error("timed out")),
+              ),
+            )
+          : Promise.resolve('{"kind":"answer","lead":0,"helpers":[]}'),
+      gpu,
+      false,
+      { latency, timeoutMs: 50 },
+    );
+    expect(plan.coordinator?.harness).toBe("codex");
+    expect(latency.get("ollama/qwen3:1.7b")).toBeGreaterThanOrEqual(40);
+  });
+  it("orders by measured speed without demoting the unmeasured", () => {
+    const latency = createRouteLatency();
+    const a = { ...seats[0]!, model: "a" };
+    const b = { ...seats[0]!, model: "b" };
+    const c = seats[1]!;
+    latency.record(routeKey(a), 20_000);
+    latency.record(routeKey(b), 12_000);
+    expect(orderByLatency([a, b, c], latency)).toEqual([c, b, a]);
+    latency.record(routeKey(a), 1_000);
+    latency.record(routeKey(a), 1_000);
+    expect(orderByLatency([a, b, c], latency)[0]).toBe(a);
+  });
+  it("recognises prompts about the workspace", () => {
+    for (const yes of [
+      "Explain how this project is structured",
+      "read the files in this repo and list them",
+      "what does src/app.tsx export?",
+      "Review the code in packages/daemon",
+    ])
+      expect(readsWorkspace(yes)).toBe(true);
+    for (const no of [
+      "Explain recursion",
+      "write a haiku about autumn",
+      "what is 2+2",
+      "What is Node.js?",
+      "Should I use Next.js or Vue.js for this?",
+      "Explain this code: const x = items.map((i) => i * 2)",
+      "Explain this snippet:\n```py\nimport config.py\n```",
+      "Compare client/server and peer-to-peer, and/or explain TCP/IP",
+      "Read about https://example.com/docs/page and summarise it",
+    ])
+      expect(readsWorkspace(no)).toBe(false);
+  });
+  it("gives the lead it substitutes a mid tier, not the default", async () => {
+    const plan = await chooseTeam(
+      "In one sentence, what does server.mjs do?",
+      "",
+      [
+        seats[0]!,
+        {
+          id: "claude",
+          harness: "claude-code",
+          role: "engineer",
+          workspace: "studio",
+        },
+      ],
+      async () => '{"kind":"answer","lead":0,"helpers":[],"reason":"r"}',
+      gpu,
+      false,
+      { latency: createRouteLatency() },
+    );
+    expect(plan.agents.at(-1)?.station).toMatchObject({
+      harness: "claude-code",
+      model: "sonnet",
+      effort: "low",
+    });
+  });
+  it("forgets a measurement after a while, so a demoted router is re-sampled", () => {
+    let clock = 0;
+    const latency = createRouteLatency(() => clock);
+    latency.record("ollama/x", 30_000);
+    expect(latency.get("ollama/x")).toBe(30_000);
+    clock = ROUTE_LATENCY_TTL_MS + 1;
+    expect(latency.get("ollama/x")).toBeUndefined();
   });
   it("refuses workspace tasks without a workspace agent", async () => {
     await expect(

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ListedProject, Run, RunEvent, Station } from "@cuesheet/core";
 import { request } from "../api/client.js";
+import { bridge } from "../api/base.js";
 import { isTerminalStatus } from "@cuesheet/core/types";
 import {
   fetchChats,
@@ -15,16 +16,31 @@ import { SharedMemory } from "./SharedMemory.js";
 import { PlanUsage } from "./ProviderSettings.js";
 import { Markdown } from "./Markdown.js";
 import { GitDesk } from "./GitDesk.js";
+import { TerminalPane } from "./TerminalPane.js";
+import { BrowserPane } from "./BrowserPane.js";
 import {
+  AgentOutput,
   RoutingDecision,
   RoutingPending,
-  Terminals,
   TurnMeta,
 } from "./ChatParts.js";
+import {
+  clampSide,
+  clampTerminal,
+  DEFAULT_PANES,
+  paneShortcut,
+  parsePanes,
+  shortcutLabel,
+  toggleSide,
+  type Panes,
+} from "../panes.js";
 import { providerName, seatLabel, SUGGESTIONS } from "../routing.js";
 import "../chat.css";
 
 const issue = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+const keys = (key: string, shift = false) =>
+  shortcutLabel(bridge()?.platform ?? navigator.platform, key, shift);
 const emptyEvents: RunEvent[] = [];
 const time = (s: string) =>
   new Date(s).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
@@ -114,14 +130,53 @@ export function ChatDesk({ desk, project, onSettings, onMemory }: Props) {
   // One send only: full access switches itself off after the turn it was
   // granted for, so it can never become the quiet default.
   const [fullAccess, setFullAccess] = useState(false);
-  const [agentsOpen, setAgentsOpen] = useState(
-    () => localStorage.getItem("cuesheet.agents") !== "hidden",
-  );
-  const toggleAgents = () =>
-    setAgentsOpen((open) => {
-      localStorage.setItem("cuesheet.agents", open ? "hidden" : "shown");
-      return !open;
+  const [panes, setPanesState] = useState<Panes>(() => {
+    const stored = localStorage.getItem("cuesheet.panes");
+    // Carry over the old agents-panel switch for anyone upgrading.
+    if (!stored && localStorage.getItem("cuesheet.agents") === "hidden")
+      return { ...DEFAULT_PANES, side: null };
+    return parsePanes(stored);
+  });
+  const setPanes = useCallback((update: (p: Panes) => Panes) => {
+    setPanesState((old) => {
+      const next = update(old);
+      localStorage.setItem("cuesheet.panes", JSON.stringify(next));
+      return next;
     });
+  }, []);
+  // On a phone-width window the sidebar is an overlay, so it starts closed
+  // and closes again once something in it has been picked.
+  const narrow = () => window.matchMedia("(max-width: 760px)").matches;
+  const [sidebar, setSidebar] = useState(() => !narrow());
+  const pickedInSidebar = () => {
+    if (narrow()) setSidebar(false);
+  };
+  const [browse, setBrowse] = useState<{ url: string; nonce: number } | null>(
+    null,
+  );
+  const [servers, setServers] = useState<string[]>([]);
+  const openInBrowser = useCallback(
+    (url: string) => {
+      setBrowse((b) => ({ url, nonce: (b?.nonce ?? 0) + 1 }));
+      setPanes((p) => ({ ...p, side: "browser" }));
+    },
+    [setPanes],
+  );
+  const showAgents = () => setPanes((p) => ({ ...p, side: "agents" }));
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const pane = paneShortcut(e);
+      if (!pane) return;
+      e.preventDefault();
+      setPanes((p) =>
+        pane === "terminal"
+          ? { ...p, terminal: !p.terminal }
+          : toggleSide(p, pane),
+      );
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [setPanes]);
   const epoch = useRef(0);
   const field = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
@@ -315,444 +370,610 @@ export function ChatDesk({ desk, project, onSettings, onMemory }: Props) {
   const elsewhere = state.runs.filter(
     (r) => r.chat && r.chat.id !== active && !isTerminalStatus(r.status),
   );
-  const title = heads.find((h) => h.id === active)?.title ?? "new chat";
+  const title = heads.find((h) => h.id === active)?.title ?? "New thread";
+  const side =
+    view === "chat" ? panes.side : panes.side === "browser" ? "browser" : null;
+  const others = desk.projects.filter((p) => p.id !== project.id);
+  const sendLabel = busy
+    ? files.some((f) => !f.id)
+      ? "uploading…"
+      : "routing…"
+    : null;
   return (
     <main
       className="chat-desk"
       id="work"
-      data-agents={view === "chat" && !agentsOpen ? "hidden" : undefined}
+      data-sidebar={sidebar ? undefined : "hidden"}
+      style={
+        {
+          "--side-w": `${panes.sideWidth}px`,
+          "--term-h": `${panes.terminalHeight}px`,
+        } as React.CSSProperties
+      }
     >
-      <aside className="chat-nav" aria-label="Projects and status">
+      <aside className="chat-nav" aria-label="Threads and projects">
         <div className="wordmark">
-          <span aria-hidden="true">▍</span>cuesheet
-          <small>{state.connection === "open" ? "online" : "offline"}</small>
+          cuesheet
+          <i
+            className={
+              "signal" + (state.connection === "open" ? " active" : "")
+            }
+            title={
+              state.connection === "open"
+                ? "Daemon connected"
+                : "Connecting to daemon…"
+            }
+          />
         </div>
-        <nav className="view-tabs" role="tablist" aria-label="Workspace view">
-          {(["chat", "git"] as const).map((v) => (
-            <button
-              key={v}
-              role="tab"
-              aria-selected={view === v}
-              onClick={() => setView(v)}
-            >
-              {v === "chat" ? "› chat" : "⎇ git"}
-            </button>
-          ))}
-        </nav>
-        <button
-          className="new-chat"
-          onClick={() => {
-            setView("chat");
-            open(null);
-          }}
-        >
-          <span aria-hidden="true">+</span> new chat
-        </button>
-        <h3>
-          projects
-          <button aria-label="Open another project" onClick={desk.closeProject}>
-            + open
+        <div className="nav-actions">
+          <button
+            className="nav-action"
+            onClick={() => {
+              setView("chat");
+              open(null);
+              pickedInSidebar();
+            }}
+          >
+            <span className="glyph" aria-hidden="true">
+              ✎
+            </span>
+            New thread
           </button>
-        </h3>
-        <div className="project-list">
-          {desk.projects.map((p) => (
-            <button
-              className="nav-item"
-              aria-current={p.id === project.id ? "page" : undefined}
-              key={p.id}
-              title={p.root}
-              disabled={p.status !== "ok"}
-              onClick={() => void desk.switchTo(p.id)}
-            >
-              <span aria-hidden="true">{p.id === project.id ? "▸" : " "}</span>
-              {p.name}
-            </button>
-          ))}
+          <button
+            className="nav-action"
+            aria-current={view === "git" ? "page" : undefined}
+            onClick={() => {
+              setView(view === "git" ? "chat" : "git");
+              pickedInSidebar();
+            }}
+          >
+            <span className="glyph" aria-hidden="true">
+              ⎇
+            </span>
+            Changes
+          </button>
+          <button className="nav-action" onClick={() => setMemory(true)}>
+            <span className="glyph" aria-hidden="true">
+              ◎
+            </span>
+            Shared memory
+          </button>
         </div>
-        <h3>chats</h3>
-        <div className="chat-list">
-          {heads.map((h) => (
+        <div className="nav-scroll">
+          <h3>Threads</h3>
+          <div className="nav-item project-head" title={project.root}>
+            <span className="glyph" aria-hidden="true">
+              ▾
+            </span>
+            <span>{project.name}</span>
+          </div>
+          <div className="chat-list">
+            {heads.map((h) => {
+              const busyHere = state.runs.some(
+                (r) => r.chat?.id === h.id && !isTerminalStatus(r.status),
+              );
+              return (
+                <button
+                  className="nav-item chat-link"
+                  title={h.title}
+                  aria-current={
+                    view === "chat" && h.id === active ? "page" : undefined
+                  }
+                  onClick={() => {
+                    setView("chat");
+                    if (active !== h.id) open(h.id);
+                    pickedInSidebar();
+                  }}
+                  key={h.id}
+                >
+                  <span>{h.title}</span>
+                  {busyHere && <i className="signal active" />}
+                </button>
+              );
+            })}
+            {!heads.length && <small>No threads yet</small>}
+          </div>
+          <h3>
+            Projects
             <button
-              className="nav-item chat-link"
-              title={h.title}
-              aria-current={h.id === active ? "page" : undefined}
-              onClick={() => {
-                setView("chat");
-                if (active !== h.id) open(h.id);
-              }}
-              key={h.id}
+              aria-label="Open another project"
+              title="Open another project"
+              onClick={desk.closeProject}
             >
-              {h.title}
+              + Open
             </button>
-          ))}
-          {!heads.length && <small>no chats yet</small>}
-        </div>
-        <PlanUsage desk={desk} />
-        {local.length > 0 && (
-          <section className="local-models">
-            <h3>local models</h3>
-            {local.map((m) => (
-              <div key={m}>
-                <i className="signal active" />
-                {m}
-              </div>
+          </h3>
+          <div className="project-list">
+            {others.map((p) => (
+              <button
+                className="nav-item"
+                key={p.id}
+                title={p.root}
+                disabled={p.status !== "ok"}
+                onClick={() => void desk.switchTo(p.id)}
+              >
+                <span className="glyph" aria-hidden="true">
+                  ▸
+                </span>
+                <span>{p.name}</span>
+              </button>
             ))}
-          </section>
-        )}
+            {!others.length && (
+              <small className="nav-item">Only this one</small>
+            )}
+          </div>
+          <PlanUsage desk={desk} />
+          {local.length > 0 && (
+            <section className="local-models">
+              <h3>Local models</h3>
+              {local.map((m) => (
+                <div key={m}>
+                  <i className="signal active" />
+                  {m}
+                </div>
+              ))}
+            </section>
+          )}
+        </div>
         <footer>
           {disconnected.map((p) => (
             <button key={p.harness} className="warn" onClick={onSettings}>
-              ! connect {providerName(p.harness)}
+              ! Connect {providerName(p.harness)}
             </button>
           ))}
-          <button onClick={() => setMemory(true)}>shared memory</button>
-          <button onClick={onSettings}>settings</button>
-          <div className="daemon">
-            <i
-              className={
-                "signal " + (state.connection === "open" ? "active" : "")
-              }
-            />
-            {state.connection === "open"
-              ? "daemon connected"
-              : "connecting to daemon…"}
-          </div>
+          <button onClick={onSettings}>
+            <span aria-hidden="true">⚙</span> Settings
+          </button>
+          {state.connection !== "open" && (
+            <div className="daemon">
+              <i className="signal" />
+              Connecting to daemon…
+            </div>
+          )}
         </footer>
       </aside>
-      {view === "git" ? (
-        <GitDesk key={project.id} project={project} />
-      ) : (
-        <>
-          <section className="chat-stage" aria-label="Chat">
-            <header>
-              <span>~/{project.name}</span>
-              <span aria-hidden="true">›</span>
-              <strong title={title}>{title}</strong>
+      <section className="workspace">
+        <header className="workspace-head">
+          <button
+            className="icon-button"
+            aria-label={sidebar ? "Hide sidebar" : "Show sidebar"}
+            title={sidebar ? "Hide sidebar" : "Show sidebar"}
+            aria-pressed={sidebar}
+            onClick={() => setSidebar((s) => !s)}
+          >
+            ☰
+          </button>
+          <div className="crumb">
+            <strong title={view === "git" ? project.root : title}>
+              {view === "git" ? "Changes" : title}
+            </strong>
+            <span>{project.name}</span>
+          </div>
+          <nav className="pane-toggles" aria-label="Panels">
+            {view === "chat" && (
               <button
-                className="agents-toggle"
-                aria-pressed={agentsOpen}
-                title={agentsOpen ? "Hide agent windows" : "Show agent windows"}
-                onClick={toggleAgents}
+                className="pane-toggle"
+                aria-pressed={panes.side === "agents"}
+                title={`Agent output (${keys("a", true)})`}
+                onClick={() => setPanes((p) => toggleSide(p, "agents"))}
               >
-                {agentsOpen ? "agents ⇥" : "⇤ agents"}
-                {!agentsOpen && activeRun && <i className="signal active" />}
+                {activeRun && <i className="signal active" />}
+                <span aria-hidden="true">▤</span>
+                <span className="label">Agents</span>
               </button>
-            </header>
-            <div
-              className="dialogue"
-              onScroll={(e) => {
-                const el = e.currentTarget;
-                follow.current =
-                  el.scrollHeight - el.clientHeight - el.scrollTop < 96;
-              }}
+            )}
+            <button
+              className="pane-toggle"
+              aria-pressed={side === "browser"}
+              title={`Browser (${keys("b", true)})`}
+              onClick={() => setPanes((p) => toggleSide(p, "browser"))}
             >
-              {!active && !pending ? (
-                <div className="welcome">
-                  <pre aria-hidden="true">{"▍cuesheet"}</pre>
-                  <h1>What are we working on?</h1>
-                  <p>
-                    Tasks in <b>{project.name}</b> are auto-routed: a
-                    coordinator picks the lead, any helpers, and each one's
-                    model and effort.
-                  </p>
-                  <div className="suggestions">
-                    {SUGGESTIONS.map((s) => (
-                      <button
-                        key={s}
-                        onClick={() => {
-                          setText(s);
-                          field.current?.focus();
-                        }}
-                      >
-                        {s}
-                      </button>
-                    ))}
-                  </div>
-                  <ul>
-                    <li>
-                      <kbd>enter</kbd> send
-                    </li>
-                    <li>
-                      <kbd>shift+enter</kbd> new line
-                    </li>
-                  </ul>
-                </div>
-              ) : (
-                <>
-                  {before && (
-                    <button
-                      className="older"
-                      onClick={() => void older()}
-                      disabled={loading}
-                    >
-                      ↑ earlier turns
-                    </button>
-                  )}
-                  {loading && <small>loading conversation…</small>}
-                  {shown.map((r) => (
-                    <article
-                      className="chat-turn"
-                      key={r.id}
-                      data-focused={r.id === focused?.id || undefined}
-                    >
-                      <div className="prompt">
-                        <span aria-hidden="true">&gt;</span>
-                        <p>{r.prompt}</p>
-                        {r.chat?.attachments && (
-                          <ul className="attach-list" aria-label="Attachments">
-                            {r.chat.attachments.map((a) => (
-                              <li className="attach-chip" key={a.id}>
-                                <span aria-hidden="true">
-                                  {isImage(a.type) ? "▣" : "▤"}
-                                </span>
-                                <span className="attach-name">{a.name}</span>
-                                <small>{formatSize(a.size)}</small>
-                              </li>
-                            ))}
-                          </ul>
-                        )}
-                        <time dateTime={r.createdAt}>{time(r.createdAt)}</time>
-                      </div>
-                      <div className="response" data-status={r.status}>
-                        <div className="reply-head">
-                          <i className="signal" />
-                          <b>router</b>
-                          {r.chat?.kind && <span>{r.chat.kind}</span>}
-                          <small>{r.status}</small>
-                        </div>
-                        {r.chat && (
-                          <RoutingDecision
-                            chat={r.chat}
-                            animate={routed.current.has(r.id)}
-                          />
-                        )}{" "}
-                        {(r.result?.answer || !isTerminalStatus(r.status)) && (
-                          <div className="answer">
-                            {r.result?.answer ? (
-                              <Markdown text={r.result.answer} />
-                            ) : (
-                              "agents working, live output is in the terminals →"
-                            )}
-                          </div>
-                        )}
-                        {(r.error || r.result?.error) && (
-                          <p role="alert">{r.error ?? r.result?.error}</p>
-                        )}
-                        <TurnMeta run={r} onChanges={() => setView("git")} />
-                        {r.id !== focused?.id && (
-                          <button
-                            className="link"
-                            onClick={() => {
-                              setFocus(r.id);
-                              if (!agentsOpen) toggleAgents();
-                            }}
-                          >
-                            show this turn's terminals →
-                          </button>
-                        )}
-                      </div>
-                    </article>
-                  ))}
-                </>
-              )}
-              {pending && (
-                <article className="chat-turn" data-focused>
-                  <div className="prompt">
-                    <span aria-hidden="true">&gt;</span>
-                    <p>{pending.prompt || "(attachments)"}</p>
-                    {pending.files.length > 0 && (
-                      <small>{pending.files.join(", ")}</small>
-                    )}
-                  </div>
-                  <div className="response" data-status="queued">
-                    <RoutingPending candidates={candidates} />
-                  </div>
-                </article>
-              )}
-              <div ref={bottom} />
-            </div>
-            <div
-              className="compose-area"
-              data-dragging={dragging || undefined}
-              onDragOver={(e) => {
-                if (e.dataTransfer.types.includes("Files")) {
-                  e.preventDefault();
-                  setDragging(true);
-                }
-              }}
-              onDragLeave={(e) => {
-                if (!e.currentTarget.contains(e.relatedTarget as Node | null))
-                  setDragging(false);
-              }}
-              onDrop={(e) => {
-                setDragging(false);
-                if (!e.dataTransfer.files.length) return;
-                e.preventDefault();
-                attach([...e.dataTransfer.files]);
-              }}
+              <span aria-hidden="true">◫</span>
+              <span className="label">Browser</span>
+            </button>
+            <button
+              className="pane-toggle"
+              aria-pressed={panes.terminal}
+              title={`Terminal (${keys("j")})`}
+              onClick={() => setPanes((p) => ({ ...p, terminal: !p.terminal }))}
             >
-              {error && <p role="alert">{error}</p>}
-              {files.length > 0 && (
-                <ul className="attach-list" aria-label="Files to send">
-                  {files.map((p) => (
-                    <PickedChip
-                      key={p.key}
-                      picked={p}
-                      disabled={busy}
-                      onRemove={() =>
-                        setFiles((old) => old.filter((o) => o.key !== p.key))
-                      }
-                    />
-                  ))}
-                </ul>
-              )}
-              {state.standbys
-                .filter((s) => s.runId === last?.id)
-                .map((s) => (
-                  <div key={s.id} className="chat-ask">
-                    <span>? {s.ask}</span>
-                    <button onClick={() => void desk.answer(s.id, "go")}>
-                      allow
-                    </button>
-                    <button onClick={() => void desk.answer(s.id, "no")}>
-                      decline
-                    </button>
-                  </div>
-                ))}
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void submit();
+              <span aria-hidden="true">⌨</span>
+              <span className="label">Terminal</span>
+            </button>
+          </nav>
+        </header>
+        <div className="workspace-body" data-side={side ?? undefined}>
+          {view === "git" ? (
+            <GitDesk key={project.id} project={project} />
+          ) : (
+            <section className="chat-stage" aria-label="Thread">
+              <div
+                className="dialogue"
+                onScroll={(e) => {
+                  const el = e.currentTarget;
+                  follow.current =
+                    el.scrollHeight - el.clientHeight - el.scrollTop < 96;
                 }}
               >
-                <span className="caret" aria-hidden="true">
-                  &gt;
-                </span>
-                <textarea
-                  aria-label="Task"
-                  ref={field}
-                  rows={2}
-                  placeholder={
-                    active ? "reply to this chat…" : "describe a task…"
+                {!active && !pending ? (
+                  <div className="welcome">
+                    <h1>What should we build in {project.name}?</h1>
+                    <p>
+                      Every task is routed automatically: a coordinator picks
+                      the lead agent, any helpers, and each one's model and
+                      effort.
+                    </p>
+                    <div className="suggestions">
+                      {SUGGESTIONS.map((s) => (
+                        <button
+                          key={s}
+                          onClick={() => {
+                            setText(s);
+                            field.current?.focus();
+                          }}
+                        >
+                          {s}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    {before && (
+                      <button
+                        className="older"
+                        onClick={() => void older()}
+                        disabled={loading}
+                      >
+                        ↑ Earlier turns
+                      </button>
+                    )}
+                    {loading && <small>Loading thread…</small>}
+                    {shown.map((r) => (
+                      <article
+                        className="chat-turn"
+                        key={r.id}
+                        data-focused={r.id === focused?.id || undefined}
+                      >
+                        <div className="prompt">
+                          <p>{r.prompt}</p>
+                          {r.chat?.attachments && (
+                            <ul
+                              className="attach-list"
+                              aria-label="Attachments"
+                            >
+                              {r.chat.attachments.map((a) => (
+                                <li className="attach-chip" key={a.id}>
+                                  <span aria-hidden="true">
+                                    {isImage(a.type) ? "▣" : "▤"}
+                                  </span>
+                                  <span className="attach-name">{a.name}</span>
+                                  <small>{formatSize(a.size)}</small>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                          <time dateTime={r.createdAt}>
+                            {time(r.createdAt)}
+                          </time>
+                        </div>
+                        <div className="response" data-status={r.status}>
+                          <div className="reply-head">
+                            <i className="signal" />
+                            <b>Cuesheet</b>
+                            {r.chat?.kind && <span>{r.chat.kind}</span>}
+                            <small>{r.status}</small>
+                          </div>
+                          {r.chat && (
+                            <RoutingDecision
+                              chat={r.chat}
+                              animate={routed.current.has(r.id)}
+                            />
+                          )}
+                          {r.result?.answer ? (
+                            <div className="answer">
+                              <Markdown text={r.result.answer} />
+                            </div>
+                          ) : (
+                            !isTerminalStatus(r.status) && (
+                              <div className="answer working">
+                                Agents are working.{" "}
+                                {panes.side !== "agents" && (
+                                  <button
+                                    className="link"
+                                    onClick={() => {
+                                      setFocus(r.id);
+                                      showAgents();
+                                    }}
+                                  >
+                                    Watch their output →
+                                  </button>
+                                )}
+                              </div>
+                            )
+                          )}
+                          {(r.error || r.result?.error) && (
+                            <p role="alert">{r.error ?? r.result?.error}</p>
+                          )}
+                          <TurnMeta run={r} onChanges={() => setView("git")} />
+                          {r.id !== focused?.id && (
+                            <button
+                              className="link"
+                              onClick={() => {
+                                setFocus(r.id);
+                                showAgents();
+                              }}
+                            >
+                              Show this turn's agent output →
+                            </button>
+                          )}
+                        </div>
+                      </article>
+                    ))}
+                  </>
+                )}
+                {pending && (
+                  <article className="chat-turn" data-focused>
+                    <div className="prompt">
+                      <p>{pending.prompt || "(attachments)"}</p>
+                      {pending.files.length > 0 && (
+                        <small>{pending.files.join(", ")}</small>
+                      )}
+                    </div>
+                    <div className="response" data-status="queued">
+                      <RoutingPending candidates={candidates} />
+                    </div>
+                  </article>
+                )}
+                <div ref={bottom} />
+              </div>
+              <div
+                className="compose-area"
+                onDragOver={(e) => {
+                  if (e.dataTransfer.types.includes("Files")) {
+                    e.preventDefault();
+                    setDragging(true);
                   }
-                  value={text}
-                  onChange={(e) => setText(e.target.value)}
-                  onPaste={(e) => {
-                    // A pasted screenshot arrives as a file, not as text; plain
-                    // text pastes fall through untouched.
-                    if (e.clipboardData.files.length) {
-                      e.preventDefault();
-                      attach([...e.clipboardData.files]);
-                    }
-                  }}
-                  onKeyDown={(e) => {
-                    if (
-                      e.key === "Enter" &&
-                      !e.shiftKey &&
-                      !e.nativeEvent.isComposing
-                    ) {
+                }}
+                onDragLeave={(e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget as Node | null))
+                    setDragging(false);
+                }}
+                onDrop={(e) => {
+                  setDragging(false);
+                  if (!e.dataTransfer.files.length) return;
+                  e.preventDefault();
+                  attach([...e.dataTransfer.files]);
+                }}
+              >
+                {error && <p role="alert">{error}</p>}
+                {state.standbys
+                  .filter((s) => s.runId === last?.id)
+                  .map((s) => (
+                    <div key={s.id} className="chat-ask">
+                      <span>? {s.ask}</span>
+                      <button onClick={() => void desk.answer(s.id, "go")}>
+                        Allow
+                      </button>
+                      <button onClick={() => void desk.answer(s.id, "no")}>
+                        Decline
+                      </button>
+                    </div>
+                  ))}
+                <div
+                  className="compose-box"
+                  data-dragging={dragging || undefined}
+                >
+                  {files.length > 0 && (
+                    <ul className="attach-list" aria-label="Files to send">
+                      {files.map((p) => (
+                        <PickedChip
+                          key={p.key}
+                          picked={p}
+                          disabled={busy}
+                          onRemove={() =>
+                            setFiles((old) =>
+                              old.filter((o) => o.key !== p.key),
+                            )
+                          }
+                        />
+                      ))}
+                    </ul>
+                  )}
+                  <form
+                    onSubmit={(e) => {
                       e.preventDefault();
                       void submit();
-                    }
-                  }}
-                />
-              </form>
-              <div className="composer-tools">
-                <input
-                  ref={picker}
-                  type="file"
-                  multiple
-                  hidden
-                  onChange={(e) => {
-                    attach([...(e.target.files ?? [])]);
-                    // Cleared so choosing the same file again fires onChange.
-                    e.target.value = "";
-                  }}
-                />
-                <button
-                  type="button"
-                  className="attach-button"
-                  aria-label="Attach files or images"
-                  title="Attach files or images (or drop / paste them)"
-                  disabled={busy}
-                  onClick={() => picker.current?.click()}
-                >
-                  + attach
-                </button>
-                <button
-                  type="button"
-                  className="access-toggle"
-                  aria-pressed={fullAccess}
-                  disabled={busy}
-                  title={
-                    fullAccess
-                      ? "Full access for the next message: the lead can run any command and change files outside this project. Click to sandbox again."
-                      : "Sandboxed: agents can only change files in this project. Click to allow full access for the next message only."
-                  }
-                  onClick={() => setFullAccess((f) => !f)}
-                >
-                  {fullAccess ? "⚠ full access" : "◇ sandboxed"}
-                </button>
-                <span className="routing-label">
-                  <i className="signal active" /> auto route · model + effort
-                  per agent
-                </span>
-                {activeRun ? (
-                  <button
-                    type="button"
-                    className="send stop"
-                    onClick={() => void desk.stop(last.id)}
+                    }}
                   >
-                    ■ stop
-                  </button>
-                ) : (
-                  <button
-                    className="send"
-                    disabled={
-                      busy || loading || (!text.trim() && !files.length)
-                    }
-                    onClick={() => void submit()}
-                  >
-                    {busy
-                      ? files.some((f) => !f.id)
-                        ? "uploading…"
-                        : "routing…"
-                      : "send ⏎"}
-                  </button>
-                )}
-              </div>
-            </div>
-          </section>
-          {agentsOpen && (
-            <aside className="inspector" aria-label="Agent terminals">
-              <header>
-                <strong>agents</strong>
-                {focused?.chat?.reason && (
-                  <span title={focused.chat.reason}>
-                    {focused.chat.coordinator
-                      ? "routed by " + seatLabel(focused.chat.coordinator)
-                      : focused.chat.reason}
-                  </span>
-                )}
-                <small>{focused?.chat?.agents.length ?? 0}</small>
-              </header>
-              {elsewhere.length > 0 && (
-                <div className="elsewhere">
-                  {elsewhere.map((r) => (
-                    <button key={r.id} onClick={() => open(r.chat!.id)}>
-                      <i className="signal active" />
-                      {r.status} · {r.chat!.title}
+                    <textarea
+                      aria-label="Task"
+                      ref={field}
+                      rows={2}
+                      placeholder={
+                        active
+                          ? "Reply, or ask for a follow-up…"
+                          : "Ask Cuesheet to build, fix or explain anything…"
+                      }
+                      value={text}
+                      onChange={(e) => setText(e.target.value)}
+                      onPaste={(e) => {
+                        // A pasted screenshot arrives as a file, not as text;
+                        // plain text pastes fall through untouched.
+                        if (e.clipboardData.files.length) {
+                          e.preventDefault();
+                          attach([...e.clipboardData.files]);
+                        }
+                      }}
+                      onKeyDown={(e) => {
+                        if (
+                          e.key === "Enter" &&
+                          !e.shiftKey &&
+                          !e.nativeEvent.isComposing
+                        ) {
+                          e.preventDefault();
+                          void submit();
+                        }
+                      }}
+                    />
+                  </form>
+                  <div className="composer-tools">
+                    <input
+                      ref={picker}
+                      type="file"
+                      multiple
+                      hidden
+                      onChange={(e) => {
+                        attach([...(e.target.files ?? [])]);
+                        // Cleared so choosing the same file again fires onChange.
+                        e.target.value = "";
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="icon-button"
+                      aria-label="Attach files or images"
+                      title="Attach files or images (or drop / paste them)"
+                      disabled={busy}
+                      onClick={() => picker.current?.click()}
+                    >
+                      +
                     </button>
-                  ))}
+                    <button
+                      type="button"
+                      className="pill"
+                      aria-pressed={fullAccess}
+                      disabled={busy}
+                      title={
+                        fullAccess
+                          ? "Full access for the next message: the lead can run any command and change files outside this project. Click to sandbox again."
+                          : "Sandboxed: agents can only change files in this project. Click to allow full access for the next message only."
+                      }
+                      onClick={() => setFullAccess((f) => !f)}
+                    >
+                      {fullAccess ? "⚠ Full access" : "◇ Sandboxed"}
+                    </button>
+                    <span
+                      className="routing-label"
+                      title="Model and effort are chosen per agent, per turn"
+                    >
+                      Auto · model + effort per agent
+                    </span>
+                    {activeRun ? (
+                      <button
+                        type="button"
+                        className="send stop"
+                        aria-label="Stop"
+                        title="Stop this turn"
+                        onClick={() => void desk.stop(last.id)}
+                      >
+                        ■
+                      </button>
+                    ) : (
+                      <button
+                        className={"send" + (sendLabel ? " busy" : "")}
+                        aria-label="Send"
+                        title="Send (Enter)"
+                        disabled={
+                          busy || loading || (!text.trim() && !files.length)
+                        }
+                        onClick={() => void submit()}
+                      >
+                        {sendLabel ?? "↑"}
+                      </button>
+                    )}
+                  </div>
                 </div>
-              )}
-              <div className="inspector-scroll">
-                <Terminals run={focused} events={log} />
+                <p className="compose-hint">
+                  Enter to send · Shift+Enter for a new line · {keys("j")}{" "}
+                  terminal
+                </p>
               </div>
-            </aside>
+            </section>
           )}
-        </>
-      )}
+          {side && (
+            <>
+              <Resizer
+                axis="vertical"
+                onDrag={(dx) =>
+                  setPanes((p) => ({
+                    ...p,
+                    sideWidth: clampSide(p.sideWidth - dx, window.innerWidth),
+                  }))
+                }
+              />
+              <aside
+                className="side-panel"
+                aria-label={side === "browser" ? "Browser" : "Agent output"}
+              >
+                {side === "browser" ? (
+                  <BrowserPane
+                    request={browse}
+                    suggestions={servers}
+                    onClose={() => setPanes((p) => ({ ...p, side: null }))}
+                  />
+                ) : (
+                  <>
+                    <header>
+                      <strong>Agents</strong>
+                      {focused?.chat?.reason && (
+                        <span title={focused.chat.reason}>
+                          {focused.chat.coordinator
+                            ? "routed by " + seatLabel(focused.chat.coordinator)
+                            : focused.chat.reason}
+                        </span>
+                      )}
+                      <button
+                        className="icon-button"
+                        aria-label="Close agent output"
+                        title={`Close (${keys("a", true)})`}
+                        onClick={() => setPanes((p) => ({ ...p, side: null }))}
+                      >
+                        ×
+                      </button>
+                    </header>
+                    {elsewhere.length > 0 && (
+                      <div className="elsewhere">
+                        {elsewhere.map((r) => (
+                          <button key={r.id} onClick={() => open(r.chat!.id)}>
+                            <i className="signal active" />
+                            {r.status} · {r.chat!.title}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    <div className="inspector-scroll">
+                      <AgentOutput run={focused} events={log} />
+                    </div>
+                  </>
+                )}
+              </aside>
+            </>
+          )}
+        </div>
+        {panes.terminal && (
+          <div>
+            <Resizer
+              axis="horizontal"
+              onDrag={(_dx, dy) =>
+                setPanes((p) => ({
+                  ...p,
+                  terminalHeight: clampTerminal(
+                    p.terminalHeight - dy,
+                    window.innerHeight,
+                  ),
+                }))
+              }
+            />
+            <TerminalPane
+              projectId={project.id}
+              onClose={() => setPanes((p) => ({ ...p, terminal: false }))}
+              onOpenUrl={openInBrowser}
+              onFound={setServers}
+            />
+          </div>
+        )}
+      </section>
       {memory && (
         <SharedMemory
           project={project.id}
@@ -764,5 +985,45 @@ export function ChatDesk({ desk, project, onSettings, onMemory }: Props) {
         />
       )}
     </main>
+  );
+}
+
+/** A drag handle. Reports movement since the last event, not since the start. */
+function Resizer({
+  axis,
+  onDrag,
+}: {
+  axis: "vertical" | "horizontal";
+  onDrag: (dx: number, dy: number) => void;
+}) {
+  const [dragging, setDragging] = useState(false);
+  const last = useRef<{ x: number; y: number } | null>(null);
+  return (
+    <div
+      className={"resizer " + axis}
+      role="separator"
+      aria-orientation={axis}
+      data-dragging={dragging || undefined}
+      onPointerDown={(e) => {
+        e.currentTarget.setPointerCapture(e.pointerId);
+        last.current = { x: e.clientX, y: e.clientY };
+        setDragging(true);
+      }}
+      onPointerMove={(e) => {
+        if (!last.current) return;
+        const dx = e.clientX - last.current.x;
+        const dy = e.clientY - last.current.y;
+        last.current = { x: e.clientX, y: e.clientY };
+        if (dx || dy) onDrag(dx, dy);
+      }}
+      onPointerUp={() => {
+        last.current = null;
+        setDragging(false);
+      }}
+      onPointerCancel={() => {
+        last.current = null;
+        setDragging(false);
+      }}
+    />
   );
 }

@@ -9,6 +9,11 @@ arrived in that build. Published tags below identify actual installers.
 
 ### Added
 
+- Workspace redesign: a quiet graphite theme, a sidebar with New thread / Changes / threads / projects, a thread with message bubbles and a rounded composer, and optional side and bottom panels that remember their state and size.
+- Project terminal: a drawer (Ctrl+J) that runs commands in the project folder through new daemon routes (`/projects/:id/terminals`), streamed over a WebSocket. Every terminal route refuses a foreign `Origin` and a non-loopback `Host` (DNS rebinding). Commands run one process each through PowerShell or bash, so stop kills the whole tree; it is not a PTY.
+- Answers render Markdown tables and http(s) links.
+- Browser panel (Ctrl+Shift+B): a sandboxed preview frame with back/forward/reload and open-externally; local server URLs printed in the terminal become one-click links.
+
 - Pocket: opt-in QR phone pairing, 24-hour revocable device sessions, private Tailscale HTTPS setup, and a foreground phone view for pending permissions and Gate Holds with GO/NO. A separate restricted listener exposes redacted summaries; the Desk API refuses non-loopback binds. Physical phone/tailnet acceptance and background push delivery remain open.
 
 - Context cost audit in the Desk and `cuesheet context --runs N`: current declared files, projection subtotals, per-Station and repeated-cue estimates through a read-only daemon route. The Desk also displays prompt token estimates and files omitted from Gate reviews.
@@ -35,6 +40,10 @@ arrived in that build. Published tags below identify actual installers.
 - Local crash/error diagnostics with bounded logs, interrupted-run context, path-free stack locations and a Desk preview/copy/download flow. Reports are never uploaded automatically.
 
 ### Fixed
+
+- Chat routing remembers each coordinator's latency and tries a proven-slow one last (a CPU-bound 14B local router took 25 s a turn; Claude's smallest tier about 4 s). Each coordinator gets 30 s instead of 60, and a turn no router could plan now runs on the built-in router instead of failing with 503.
+- A question about a named file or "the files in this repo" is no longer routed to a text-only local model that cannot open it.
+- Claude-led answers no longer begin with "Started <model>."; the resolved model is shown in the agent output instead.
 
 - Stop-run integration test waits for the harness cancellation boundary, preventing a file-visibility race from hanging CI.
 

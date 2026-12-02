@@ -15,6 +15,11 @@ import { modelCaller, type AskModel } from "./coordinator.js";
 import { registerChatRoutes } from "./chat-routes.js";
 import { registerGitRoutes } from "./git-routes.js";
 import { registerUploadRoutes } from "./uploads.js";
+import {
+  createTerminalManager,
+  registerTerminalRoutes,
+  type TerminalManager,
+} from "./terminal.js";
 import websocket from "@fastify/websocket";
 import { stat } from "node:fs/promises";
 import type { ContextFile } from "@cuesheet/harness";
@@ -540,7 +545,9 @@ export async function startDaemon(
 
   await app.register(websocket);
 
+  const terminals = createTerminalManager();
   const routeDeps: RouteDeps = {
+    terminals,
     projectFacts,
     providers: providerTools(
       env,
@@ -639,6 +646,9 @@ export async function startDaemon(
     async close() {
       if (closed) return;
       closed = true;
+      // Before anything else: a dev server started from the terminal pane
+      // must not outlive the daemon that started it.
+      terminals.closeAll();
       await runtimes.closeAll();
       await app.close();
       if (writeLockFile) await removeLock(env);
@@ -904,6 +914,8 @@ interface RouteDeps {
   registry: ProjectRegistry;
   runtimes: ProjectRuntimes;
   migrationLog: MigrationLog;
+  /** One for the daemon: the root and `/api` registrations share sessions. */
+  terminals: TerminalManager;
 }
 
 /**
@@ -955,6 +967,7 @@ function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
   );
   registerGitRoutes(app, runtimeFor, prober, deps.providers.layers);
   registerUploadRoutes(app, runtimeFor);
+  registerTerminalRoutes(app, runtimeFor, deps.terminals);
   app.get("/health", async () => ({ ok: true, version: DAEMON_VERSION }));
 
   /**

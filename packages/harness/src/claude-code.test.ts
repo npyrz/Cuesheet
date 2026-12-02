@@ -148,6 +148,21 @@ describe("mapping a captured stream", () => {
     expect(text).toContain("greeting.txt");
   });
 
+  it("reports the resolved model as an event, never as answer text", () => {
+    const state = createStreamState(station());
+    const events = mapStreamEvent(
+      { type: "system", subtype: "init", model: "claude-test-1" },
+      state,
+    );
+    expect(events).toEqual([
+      { t: "tool", name: "agent.model", input: { model: "claude-test-1" } },
+    ]);
+    const { events: all } = mapAll();
+    expect(
+      all.some((e) => e.t === "text" && e.chunk.startsWith("Started ")),
+    ).toBe(false);
+  });
+
   it("drops thinking blocks", () => {
     // The model's scratchpad is long and the run log is meant to be readable.
     const { events } = mapAll();
@@ -170,7 +185,10 @@ describe("mapping a captured stream", () => {
 
   it("turns a tool_use into a tool event and a file event", () => {
     const { events } = mapAll();
-    const tool = events.find((e) => e.t === "tool");
+    // The first *call*: `agent.model` from the init line precedes it.
+    const tool = events.find(
+      (e) => e.t === "tool" && !e.name.startsWith("agent."),
+    );
     expect(tool).toMatchObject({ t: "tool", name: "Write" });
     const file = events.find((e) => e.t === "file");
     expect(file).toMatchObject({ t: "file", op: "write" });
