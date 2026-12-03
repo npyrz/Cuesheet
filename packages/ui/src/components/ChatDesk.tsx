@@ -34,7 +34,12 @@ import {
   toggleSide,
   type Panes,
 } from "../panes.js";
-import { providerName, seatLabel, SUGGESTIONS } from "../routing.js";
+import {
+  defaultModelsOf,
+  providerName,
+  seatLabel,
+  SUGGESTIONS,
+} from "../routing.js";
 import "../chat.css";
 
 const issue = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -127,6 +132,14 @@ export function ChatDesk({ desk, project, onSettings, onMemory }: Props) {
   } | null>(null);
   const routed = useRef(new Set<string>());
   const [candidates, setCandidates] = useState<Station[]>([]);
+  // What model-less Claude Code / Codex seats run, from the stations probe.
+  // A prop rather than module state so a late `/stations` answer re-renders
+  // the labels that read it.
+  const harnesses = desk.state.stations?.harnesses;
+  const defaults = useMemo(
+    () => defaultModelsOf(harnesses ?? []),
+    [harnesses],
+  );
   // One send only: full access switches itself off after the turn it was
   // granted for, so it can never become the quiet default.
   const [fullAccess, setFullAccess] = useState(false);
@@ -721,7 +734,10 @@ export function ChatDesk({ desk, project, onSettings, onMemory }: Props) {
                       )}
                     </div>
                     <div className="response" data-status="queued">
-                      <RoutingPending candidates={candidates} />
+                      <RoutingPending
+                        candidates={candidates}
+                        defaults={defaults}
+                      />
                     </div>
                   </article>
                 )}
@@ -943,7 +959,11 @@ export function ChatDesk({ desk, project, onSettings, onMemory }: Props) {
                       </div>
                     )}
                     <div className="inspector-scroll">
-                      <AgentOutput run={focused} events={log} />
+                      <AgentOutput
+                        run={focused}
+                        events={log}
+                        defaults={defaults}
+                      />
                     </div>
                   </>
                 )}

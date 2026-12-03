@@ -43,6 +43,7 @@
  */
 import {
   checkPath,
+  readCodexDefaultModel,
   writeDeniedByRole,
   type Confinement,
   type HarnessProbe,
@@ -78,6 +79,11 @@ export interface CodexOptions {
    * role, which is what you want — see {@link sandboxFor}.
    */
   sandbox?: string;
+  /**
+   * The CLI's configured default model. Injectable so a test never reads the
+   * developer's real `~/.codex/config.toml`.
+   */
+  configuredModel?: () => Promise<string | undefined>;
 }
 
 export function createCodexHarness(options: CodexOptions = {}): Harness {
@@ -146,12 +152,19 @@ export function createCodexHarness(options: CodexOptions = {}): Harness {
         // one. A failure here is reported as "not authed", never as "not
         // installed": the binary plainly is.
         const auth = await loginStatus(binPath);
+        // Config only: Codex's `--json` stream names no model, so unlike
+        // `claude-code` there is no resolved model to fall back on, and an
+        // unconfigured seat is reported as the CLI's unnamed default.
+        const defaultModel = await (
+          options.configuredModel ?? (() => readCodexDefaultModel())
+        )();
         return {
           installed: true,
           authed: auth.authed,
           version: parseVersion(result.stdout),
           binPath,
           ...(auth.error !== undefined && { error: auth.error }),
+          ...(defaultModel !== undefined && { defaultModel }),
         };
       } catch (error) {
         return { installed: true, authed: false, binPath, error: text(error) };

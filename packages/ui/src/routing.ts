@@ -2,7 +2,7 @@
  * What the chat shows about routing and agent windows, kept out of the
  * components so the rules are testable (vitest does not collect `.tsx`).
  */
-import type { ChatTurn, Station } from "@cuesheet/core";
+import type { ChatTurn, HarnessProbe, Station } from "@cuesheet/core";
 
 const PROVIDER: Record<string, string> = {
   codex: "Codex",
@@ -11,9 +11,41 @@ const PROVIDER: Record<string, string> = {
 };
 export const providerName = (id: string) => PROVIDER[id] ?? id;
 
-/** `opus · high`, or the provider's name when the seat runs its default model. */
-export function seatLabel(station: Station): string {
-  return [station.model ?? providerName(station.harness), station.effort]
+/** Harness id → the model its probe says a model-less seat runs *now*. */
+export type DefaultModels = Readonly<Record<string, string>>;
+
+export function defaultModelsOf(
+  probes: readonly Pick<HarnessProbe, "harness" | "defaultModel">[],
+): DefaultModels {
+  const known: Record<string, string> = {};
+  for (const p of probes) if (p.defaultModel) known[p.harness] = p.defaultModel;
+  return known;
+}
+
+/**
+ * For the roster card, where the provider is printed beside it: the seat's
+ * model, else the CLI's probed default, else "default model" — never the
+ * provider's name again, which is what made "Claude Code · Claude Code" rows.
+ */
+export function seatModel(
+  station: Pick<Station, "harness" | "model">,
+  known: DefaultModels = {},
+): string {
+  return station.model ?? known[station.harness] ?? "default model";
+}
+
+/**
+ * `opus · high`; `gpt-5-codex` when a live seat runs the CLI's default; the
+ * provider's name when nothing better is known, because these labels often
+ * stand alone. `known` is the *current* default, so callers pass it only for
+ * a pending or live turn: a finished turn relabelled with today's config
+ * would claim a model it may not have run.
+ */
+export function seatLabel(station: Station, known: DefaultModels = {}): string {
+  return [
+    station.model ?? known[station.harness] ?? providerName(station.harness),
+    station.effort,
+  ]
     .filter(Boolean)
     .join(" · ");
 }

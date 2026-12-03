@@ -631,6 +631,13 @@ export interface HarnessProbe {
    */
   models?: readonly string[];
   modelBytes?: Record<string, number>;
+  /**
+   * The model a Station with no `model` actually runs, when the runtime can
+   * say: the CLI's own configured default, or the model the last default-seat
+   * run resolved to. Absent means "the CLI's built-in default, unnamed" — the
+   * Desk says "default model" rather than guessing a vendor's current pick.
+   */
+  defaultModel?: string;
   /** Why the probe failed, when it did. */
   error?: string;
 }

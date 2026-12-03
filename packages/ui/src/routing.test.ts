@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { ChatTurn } from "@cuesheet/core";
-import { elapsed, routeLines, windowRows } from "./routing.js";
+import {
+  defaultModelsOf,
+  elapsed,
+  routeLines,
+  seatLabel,
+  seatModel,
+  windowRows,
+} from "./routing.js";
 
 const turn: ChatTurn = {
   id: "c",
@@ -46,6 +53,33 @@ describe("routing card", () => {
       ["lead", "sonnet · medium · Claude Code"],
       ["why", "Multi-file change"],
     ]);
+  });
+
+  it("names the CLI's default model instead of repeating the provider", () => {
+    const seat = {
+      id: "codex",
+      harness: "codex",
+      role: "engineer",
+    } as const;
+    expect(seatModel(seat, { codex: "gpt-5-codex" })).toBe("gpt-5-codex");
+    expect(seatModel(seat)).toBe("default model");
+    // A seat's own model always wins over the probed default.
+    expect(seatModel({ ...seat, model: "o3" }, { codex: "gpt-5-codex" })).toBe(
+      "o3",
+    );
+    expect(seatLabel({ ...seat, effort: "high" }, { codex: "gpt-5" })).toBe(
+      "gpt-5 · high",
+    );
+    // A label that stands alone still names the provider when nothing is known.
+    expect(seatLabel(seat)).toBe("Codex");
+  });
+
+  it("reads defaults from the stations probe", () => {
+    const known = defaultModelsOf([
+      { harness: "claude-code", defaultModel: "claude-opus-5-5" },
+      { harness: "codex" },
+    ]);
+    expect(known).toEqual({ "claude-code": "claude-opus-5-5" });
   });
 
   it("formats elapsed time compactly", () => {

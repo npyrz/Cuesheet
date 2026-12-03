@@ -9,6 +9,7 @@ arrived in that build. Published tags below identify actual installers.
 
 ### Added
 
+- Claude Code and Codex seats without a configured `model` now show which model they run instead of the provider name twice. Probes report a `defaultModel`: from `ANTHROPIC_MODEL` or `~/.claude/settings.json` `model`, from Codex's `config.toml` (`$CODEX_HOME`, active profile first), or for Claude Code from the last default-seat run's init line. With none of those available the Desk says "default model" rather than guessing a vendor default.
 - Workspace redesign: a quiet graphite theme, a sidebar with New thread / Changes / threads / projects, a thread with message bubbles and a rounded composer, and optional side and bottom panels that remember their state and size.
 - Project terminal: a drawer (Ctrl+J) that runs commands in the project folder through new daemon routes (`/projects/:id/terminals`), streamed over a WebSocket. Every terminal route refuses a foreign `Origin` and a non-loopback `Host` (DNS rebinding). Commands run one process each through PowerShell or bash, so stop kills the whole tree; it is not a PTY.
 - Answers render Markdown tables and http(s) links.

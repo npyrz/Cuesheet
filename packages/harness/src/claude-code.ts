@@ -28,6 +28,7 @@
 import {
   checkPath,
   claudeUsageFile,
+  readClaudeDefaultModel,
   readClaudeUsage,
   writeDeniedByRole,
   type Confinement,
@@ -64,6 +65,11 @@ export interface ClaudeCodeOptions {
    * reads nothing. Injectable so a test never reads the developer's real file.
    */
   usageFile?: string | null;
+  /**
+   * The CLI's configured default model. Injectable so a test never reads the
+   * developer's real `~/.claude/settings.json`.
+   */
+  configuredModel?: () => Promise<string | undefined>;
 }
 
 export function createClaudeCodeHarness(
@@ -78,6 +84,13 @@ export function createClaudeCodeHarness(
   // `seenAt` would say so, and "I do not know" is a better answer than a stale
   // number nobody asked for.
   let lastSeen: UsageWindow[] = [];
+  const configuredModel =
+    options.configuredModel ?? (() => readClaudeDefaultModel());
+  // What a default seat's run last resolved to, from the stream's init line.
+  // With nothing configured this is the only honest way to name the model a
+  // bare `claude -p` picks — the plan decides it, and no file records it.
+  // Lost on restart, like `lastSeen`; the Desk then says "default model".
+  let resolvedDefault: string | undefined;
 
   const contextFiles: readonly ContextFile[] = [
     { path: "CLAUDE.md", scope: "project" },
@@ -127,12 +140,16 @@ export function createClaudeCodeHarness(
         const signedIn =
           status.code === 0 &&
           asRecord(JSON.parse(status.stdout) as unknown)?.["loggedIn"] === true;
+        // Configured beats resolved: it is what the *next* run will use, and a
+        // remembered resolution goes stale the moment the user edits settings.
+        const defaultModel = (await configuredModel()) ?? resolvedDefault;
         return {
           installed: true,
           ...(signedIn ? {} : { error: "Sign in with claude auth login." }),
           authed: signedIn,
           version: parseVersion(result.stdout),
           binPath,
+          ...(defaultModel !== undefined && { defaultModel }),
         };
       } catch (error) {
         return { installed: true, authed: false, binPath, error: text(error) };
@@ -200,7 +217,20 @@ export function createClaudeCodeHarness(
 
       const reader = jsonLineReader(
         (value) => {
-          for (const event of mapStreamEvent(value, state)) ctx.emit(event);
+          for (const event of mapStreamEvent(value, state)) {
+            // Only a seat that named no model tells us what "default" means;
+            // an `--model opus` run resolving to Opus says nothing about it.
+            if (
+              event.t === "tool" &&
+              event.name === "agent.model" &&
+              ctx.station.model === undefined
+            ) {
+              const model = asRecord(event.input)?.["model"];
+              if (typeof model === "string" && model !== "unknown")
+                resolvedDefault = model;
+            }
+            ctx.emit(event);
+          }
         },
         // Anything that is not JSON becomes text rather than an error, exactly
         // as the plan requires. A CLI that prints one progress line to stdout

@@ -13,7 +13,9 @@ import {
   providerName,
   routeLines,
   seatLabel,
+  seatModel,
   windowRows,
+  type DefaultModels,
   type WindowState,
 } from "../routing.js";
 
@@ -58,9 +60,12 @@ function Pulse({ values }: { values: number[] }) {
 function Topology({
   run,
   states,
+  known,
 }: {
   run: Run;
   states: Record<string, AgentState>;
+  /** Probed defaults, already emptied by the caller for a finished run. */
+  known: DefaultModels;
 }) {
   const chat = run.chat!;
   const helpers = chat.agents.filter((a) => a.assignment !== "lead");
@@ -86,7 +91,7 @@ function Topology({
       {node(
         "router",
         "router",
-        chat.coordinator ? seatLabel(chat.coordinator) : "built-in",
+        chat.coordinator ? seatLabel(chat.coordinator, known) : "built-in",
         "router",
       )}
       <span
@@ -100,7 +105,7 @@ function Topology({
               node(
                 h.station.id,
                 h.assignment,
-                seatLabel(h.station),
+                seatLabel(h.station, known),
                 states[h.station.id] ?? "queued",
               ),
             )}
@@ -118,7 +123,7 @@ function Topology({
         node(
           lead.station.id,
           "lead",
-          seatLabel(lead.station),
+          seatLabel(lead.station, known),
           states[lead.station.id] ?? "queued",
         )}
     </div>
@@ -136,9 +141,12 @@ function Topology({
 export const AgentOutput = memo(function AgentOutput({
   run,
   events,
+  defaults,
 }: {
   run: Run | undefined;
   events: RunEvent[];
+  /** The CLIs' current defaults — applied only while this run is live. */
+  defaults: DefaultModels;
 }) {
   const [state, setState] = useState<Record<string, WindowState>>({});
   // Per console, and outliving the run: someone who opened the raw stream to
@@ -188,6 +196,9 @@ export const AgentOutput = memo(function AgentOutput({
   );
   const total = telemetry(events, now, live);
   const online = Object.values(states).filter((s) => s === "running").length;
+  // A finished run keeps the labels it was recorded with: today's default
+  // says nothing about which model ran last week.
+  const known: DefaultModels = live ? defaults : {};
   return (
     <div className="ops" data-live={live || undefined}>
       <div className="ops-hud">
@@ -218,7 +229,7 @@ export const AgentOutput = memo(function AgentOutput({
           <b>{compact(total.tokens)}</b>
         </div>
       </div>
-      <Topology run={run} states={states} />
+      <Topology run={run} states={states} known={known} />
       {closed.length > 0 && (
         <div className="term-restore">
           <span>
@@ -271,7 +282,9 @@ export const AgentOutput = memo(function AgentOutput({
                     </span>
                     {assignment}
                   </span>
-                  <span className="term-model">{seatLabel(station)}</span>
+                  <span className="term-model">
+                    {seatLabel(station, known)}
+                  </span>
                   <span className="term-state">{status}</span>
                   <span className="term-controls">
                     <button
@@ -400,7 +413,13 @@ export const AgentOutput = memo(function AgentOutput({
  * real roster for this project; the scan highlight is decoration over real
  * data, and it says "routing", never a decision it has not made.
  */
-export function RoutingPending({ candidates }: { candidates: Station[] }) {
+export function RoutingPending({
+  candidates,
+  defaults,
+}: {
+  candidates: Station[];
+  defaults: DefaultModels;
+}) {
   const tick = useTick(true, 90);
   const local = candidates.filter((c) => c.harness === "ollama");
   const router = local.at(-1) ?? candidates[0];
@@ -422,7 +441,7 @@ export function RoutingPending({ candidates }: { candidates: Station[] }) {
         {candidates.map((c, i) => (
           <li key={c.id} data-scan={i === scan || undefined}>
             <span>{i === scan ? "›" : " "}</span>
-            {c.model ?? providerName(c.harness)}
+            {seatModel(c, defaults)}
             <small>
               {c.harness === "ollama"
                 ? "local · free"
