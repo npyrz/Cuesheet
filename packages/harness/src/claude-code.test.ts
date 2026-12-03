@@ -27,6 +27,7 @@ import {
   observedStation,
   mapRateLimit,
   mapStreamEvent,
+  mergeUsage,
   parseVersion,
 } from "./claude-code.js";
 import { exerciseHarness } from "./contract.js";
@@ -429,7 +430,55 @@ describe("usage()", () => {
     // Not a bug and not a zero: the CLI reports limits only from inside a run,
     // so a harness that has not run has genuinely nothing to report. The
     // daemon turns this into an explicit `unknown` row.
-    expect(await createClaudeCodeHarness().usage()).toEqual([]);
+    // `usageFile: null` so this never reads the developer's real relay file.
+    expect(
+      await createClaudeCodeHarness({ usageFile: null }).usage(),
+    ).toEqual([]);
+  });
+
+  it("reads what the status-line relay measured", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "cuesheet-cc-usage-"));
+    const file = path.join(dir, "claude-code.json");
+    const resets = Math.floor(Date.now() / 1000) + 3600;
+    await writeFile(
+      file,
+      JSON.stringify({
+        version: 1,
+        seenAt: new Date().toISOString(),
+        rate_limits: {
+          five_hour: { used_percentage: 50, resets_at: resets },
+        },
+      }),
+    );
+    expect(
+      await createClaudeCodeHarness({ usageFile: file }).usage(),
+    ).toMatchObject([{ window: "five_hour", state: "measured", used: 0.5 }]);
+  });
+
+  it("merges one row per window, and a measurement outlives a newer status", () => {
+    const old = "2026-01-01T00:00:00.000Z";
+    const recent = "2026-01-01T01:00:00.000Z";
+    // The case every Cuesheet run produces: the run's overheard status is
+    // newer than the relay, and must not replace the bar with "not blocked".
+    expect(
+      mergeUsage(
+        [{ window: "five_hour", state: "measured", used: 0.4, seenAt: old }],
+        [
+          { window: "five_hour", state: "not-blocked", seenAt: recent },
+          { window: "five_hour overage", state: "not-blocked", seenAt: recent },
+        ],
+      ),
+    ).toEqual([
+      { window: "five_hour", state: "measured", used: 0.4, seenAt: old },
+      { window: "five_hour overage", state: "not-blocked", seenAt: recent },
+    ]);
+    // A run that later overheard overage knows more than an older relay.
+    expect(
+      mergeUsage(
+        [{ window: "five_hour", state: "measured", used: 0.4, seenAt: old }],
+        [{ window: "five_hour", state: "measured", used: 1, seenAt: recent }],
+      ),
+    ).toMatchObject([{ used: 1 }]);
   });
 
   it("answers with what the stream said, stamped with when it said it", () => {

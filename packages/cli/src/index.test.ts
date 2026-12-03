@@ -284,6 +284,40 @@ describe("the cuesheet CLI", () => {
     expect(errors[0]).toContain("Unknown option --engineer");
   });
 
+  it("relays Claude Code's status-line usage without a daemon", async () => {
+    // No daemon is running, and the status line must still answer.
+    const resets = Math.floor(Date.now() / 1000) + 3600;
+    const payload = JSON.stringify({
+      session_id: "s",
+      rate_limits: {
+        five_hour: { used_percentage: 12, resets_at: resets },
+        seven_day: { used_percentage: 40, resets_at: resets },
+      },
+    });
+    expect(
+      await runCli(["statusline"], {
+        ...cliOptions(),
+        stdin: async () => payload,
+      }),
+    ).toBe(0);
+    expect(output.at(-1)).toBe("5h 12% · 7d 40%");
+    const stored = await readFile(
+      path.join(home, ".cuesheet", "usage", "claude-code.json"),
+      "utf8",
+    );
+    expect(stored).not.toContain("session_id");
+
+    // Garbage on stdin keeps the last reading and still exits cleanly.
+    expect(
+      await runCli(["statusline"], {
+        ...cliOptions(),
+        stdin: async () => "not json",
+      }),
+    ).toBe(0);
+    expect(output.at(-1)).toBe("5h 12% · 7d 40%");
+    expect(errors).toEqual([]);
+  });
+
   it("rejects --check anywhere but rewind, before contacting the daemon", async () => {
     // No daemon is running: the refusal has to come from the parser.
     expect(await runCli(["runs", "--check"], cliOptions(projectRoot))).toBe(1);

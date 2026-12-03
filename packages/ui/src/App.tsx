@@ -6,6 +6,7 @@ import { ProviderSettings } from "./components/ProviderSettings.js";
 import { LaunchSurface } from "./components/LaunchSurface.js";
 import { MemoryInbox } from "./components/MemoryInbox.js";
 import { DiagnosticsPanel } from "./components/DiagnosticsPanel.js";
+import { UpdateBanner } from "./components/UpdateBanner.js";
 import { UpdatesPanel } from "./components/UpdatesPanel.js";
 import { useModal } from "./hooks/useModal.js";
 import { isShowing } from "./store/reducer.js";
@@ -20,6 +21,7 @@ export function App() {
   const close = () => setUtility(null);
   return (
     <div className="desk">
+      <UpdateBanner onOpen={() => setUtility("updates")} />
       {desk.project.status === "open" ? (
         <>
           {desk.state.error && (

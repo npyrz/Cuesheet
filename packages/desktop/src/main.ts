@@ -463,18 +463,21 @@ function watchForNotifications(bus: EventBus): void {
   });
 }
 
+/** Returns whether a notification was shown, for callers that announce once. */
 function notify(
   title: string,
   body: string,
   options: { force?: boolean } = {},
-): void {
+): boolean {
   const focused =
     mainWindow !== null && mainWindow.isVisible() && mainWindow.isFocused();
-  if (focused && options.force !== true) return;
+  if (focused && options.force !== true) return false;
+  if (!Notification.isSupported()) return false;
 
   const notification = new Notification({ title, body });
   notification.on("click", showWindow);
   notification.show();
+  return true;
 }
 
 async function boot(): Promise<void> {
@@ -554,16 +557,52 @@ async function boot(): Promise<void> {
   await createWindow(daemon.port);
   if (updates || !app.isPackaged) {
     const check = () => {
-      if (daemon && !quitting) {
-        void fetch(`${daemon.url}/updates/check`, { method: "POST" }).catch(
-          () => undefined,
-        );
-      }
+      void checkAndNotify().catch(() => undefined);
     };
     check();
     updateTimer = setInterval(check, 4 * 60 * 60 * 1000);
     updateTimer.unref();
   }
+}
+
+/** The release this process already announced; a restart may announce it again. */
+let announcedRelease: string | undefined;
+
+/**
+ * Run the daemon's release check and say so once when it finds one.
+ *
+ * Every merge to `main` publishes a Latest release, so this is how "a PR
+ * landed on main" reaches someone who is not looking at the Desk. It polls
+ * `GET /updates` rather than listening for a callback so it works the same
+ * when this app attached to a daemon it does not own. A signed installer's
+ * `ready` is announced by `createDesktopUpdates` instead; this only speaks
+ * for `available`, which is the source-checkout case.
+ */
+async function checkAndNotify(): Promise<void> {
+  if (!daemon || quitting) return;
+  const url = daemon.url;
+  await fetch(`${url}/updates/check`, { method: "POST" });
+  const read = async () =>
+    (await (await fetch(`${url}/updates`)).json()) as UpdateStatus;
+  let status = await read();
+  const deadline = Date.now() + 120_000;
+  while (status.phase === "checking" && Date.now() < deadline && !quitting) {
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    status = await read();
+  }
+  // Recorded only once a toast was actually shown: at boot the window is
+  // usually focused, the Desk's own notice covers that, and marking the
+  // release then would mean the background toast never comes.
+  if (
+    status.phase === "available" &&
+    status.version !== undefined &&
+    status.version !== announcedRelease &&
+    notify(
+      "Update your Cuesheet",
+      `Release ${status.version} has been published. Stop Cuesheet, run npm run update in its checkout, then restart.`,
+    )
+  )
+    announcedRelease = status.version;
 }
 
 async function showUpdates(): Promise<void> {

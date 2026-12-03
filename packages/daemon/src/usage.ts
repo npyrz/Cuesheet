@@ -18,8 +18,9 @@
  * - **Never throws.** Same reasoning as `registry.probe`: a broken harness is
  *   a failed reading, not a failed request.
  * - **Cached with a TTL.** The Desk polls, and `claude-code`'s answer changes
- *   only when a run overhears a new limit. Polling per request would spawn
- *   processes on a timer for data that did not move.
+ *   only when a run overhears a new limit or its status-line relay rewrites a
+ *   file. Polling per request would spawn processes on a timer for data that
+ *   did not move.
  */
 import type {
   HarnessId,
@@ -62,9 +63,11 @@ export interface UsageCache {
    * Drop everything, so the next `get()` re-reads.
    *
    * Called when a run finishes — see `server.ts`, which attaches to the bus
-   * for it. That is the one moment plan usage actually moves: `claude-code`
-   * learns its limits only from inside a run, so serving a cached window from
-   * before the run that consumed it is the stalest answer this cache can give.
+   * for it. That is the moment plan usage most reliably moves: a run spends
+   * it, and `claude-code` overhears limits from inside one, so serving a
+   * cached window from before the run that consumed it is the stalest answer
+   * this cache can give. (A relayed status-line reading can also move between
+   * runs; the TTL bounds how long that goes unseen.)
    */
   clear(): void;
 }

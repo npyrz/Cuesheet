@@ -44,7 +44,7 @@ npx cuesheetd                         # daemon alone on 127.0.0.1:7373
 
 ## Architecture
 
-**The daemon is the product.** `packages/daemon` exposes an HTTP + WebSocket API; the Desk, the Electron shell, the (empty) CLI and the future phone are all clients of exactly those routes. Anything that only the desktop app can do is a design error — if the app can do it, it is an HTTP call.
+**The daemon is the product.** `packages/daemon` exposes an HTTP + WebSocket API; the Desk, the Electron shell, the `cuesheet` CLI and the future phone are all clients of exactly those routes. Anything that only the desktop app can do is a design error — if the app can do it, it is an HTTP call.
 
 Dependency direction is strict: `core` ← `harness` ← `daemon` ← `ui` / `cli` / `desktop`.
 
@@ -55,7 +55,7 @@ Dependency direction is strict: `core` ← `harness` ← `daemon` ← `ui` / `cl
 | `daemon` | `cuesheetd` — routes, per-project runtimes, run queue/store, event bus, standbys, Commons store, projections and MCP recall |
 | `ui` | The Desk (React + Vite). One build, three consumers: browser, Electron, later the phone |
 | `desktop` | Electron main + preload. **CJS, bundled by esbuild** — the only package that is not ESM |
-| `cli` | `export {}`. The README documents commands that do not exist yet |
+| `cli` | `cuesheet` — an HTTP client of the daemon (projects, runs, chats, context, updates, standbys). `cuesheet statusline` is the one command that needs no daemon: it relays Claude Code's status-line usage to `~/.cuesheet/usage/` |
 
 ### The `Harness` interface is the central seam
 

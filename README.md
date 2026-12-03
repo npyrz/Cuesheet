@@ -35,7 +35,7 @@ The current source is building toward `v0.5.0-beta`; it is not a beta release ye
 | CLI | The `cuesheet` command registers projects and controls runs through the daemon API |
 | Upgrades | Five historical published releases have captured profiles, including SQLite/WAL history; ten later published builds still need captures as of 2026-10-06. Config, registry and run store are versioned; incompatible file-backend selection refuses before hiding SQLite history |
 | Local diagnostics | Durable crash/run context and a previewable report in the Desk; copy/download stays local until you attach it |
-| Source updates | App, browser and CLI check published GitHub releases; `npm run update` fast-forwards and rebuilds a stopped, clean checkout. Signed installers are optional |
+| Source updates | App, browser and CLI check published GitHub releases; `npm run update` fast-forwards and rebuilds a stopped, clean checkout. Signed installers are optional. When a merge to `main` publishes a newer release, the Desk shows an **Update your Cuesheet** notice and the desktop app sends one notification per release. That notice is written but not yet tested or run. Unsigned packaged installers have no update check, so they get no notice |
 
 For exact completion criteria and the next build step, see [PLAN-STEP.MD](PLAN-STEP.MD).
 
@@ -55,7 +55,7 @@ The sidebar holds **New thread**, **Changes** (the git view), shared memory, thi
 - **Project settings** connects Claude Code and Codex using their browser sign-in. In **Ollama library**, install a tag, remove a model, or find coding models matched to this PC by [llmfit](https://github.com/AlexsJones/llmfit). Windows x64 fetches a checksum-verified copy on first use if llmfit is missing.
 - **Shared memory** edits the project's `CUESHEET.md`. Each agent receives these notes, approved Commons facts, and recent chat context. The complete conversation remains available after restart. The editor shows what agents actually receive (the saved file, or the project's own `AGENTS.md`/`CLAUDE.md` while `CUESHEET.md` is blank), a Markdown preview, an outline, and the 32 KiB limit counted in UTF-8 bytes. A save that loses to a newer version keeps your draft and shows both versions side by side, and closing with unsaved edits asks first. Its rules have unit tests that have not yet been run, and the panel has not been rendered in the app.
 - **Attachments:** **+ attach**, drag and drop, or paste a screenshot into the composer (up to 8 files, 25 MB each). Files are stored in the project under `.cuesheet/uploads/`, which ignores itself in Git, and each agent's brief lists their paths, so an agent has to read the file itself. Upload storage and validation are unit-tested, and none of it has been run in the app; whether each provider actually reads an attached image or PDF has not been run live, and local Ollama models have no file-reading tool. A seat whose `paths` leash excludes `.cuesheet/uploads/**`, or whose workspace is a subfolder of the project, may be unable to read them. Uploads are not deleted automatically.
-- **Plan usage** shows subscription windows and reset information when providers report them. Claude Code reports a status ("not blocked", with a reset time) from inside a run, never a percentage, so it shows no bar and has nothing to show until a run has happened since the daemon started.
+- **Plan usage** shows subscription windows and reset information when providers report them. Claude Code's headless runs report only a status ("not blocked", with a reset time), never a percentage. To show its five-hour, seven-day and spend percentages, [relay its status line](#show-claude-code-plan-usage). The relay and its parser have unit tests that have not been run yet, and it has not been run against a live Claude Code session.
 - **Device GPU profile** saves a mode for this PC. Balanced and performance estimate offload for each model using free NVIDIA VRAM, model size and layer count. Auto uses Ollama placement, CPU requests zero layers, and Custom accepts a layer count. Utilization varies during inference.
 
 ## Why Cuesheet
@@ -126,6 +126,33 @@ project's always-loaded context files cost each run, and `cuesheet answer STANDB
 a waiting Gate. The terminal client uses the running daemon; it does not start
 a second one.
 
+### Show Claude Code plan usage
+
+Claude Code passes its plan usage only to a configured
+[status line](https://code.claude.com/docs/en/statusline) (Pro, Max and
+Ultra plans, after a session's first response). `cuesheet statusline` reads that
+JSON and keeps only the `rate_limits` percentages and reset times, writing them
+to `~/.cuesheet/usage/claude-code.json`. It prints a short line such as
+`5h 24% · 7d 41%`. The Desk's usage strip and the pre-run limit check then
+treat the five-hour and seven-day windows as measured values, so `block_at` and
+fallback routing can act on Claude Code. A spend budget, if your plan has one,
+is printed but not reported, because it can run past 100%. Add this to
+`~/.claude/settings.json`, using your checkout's absolute path:
+
+```json
+{
+  "statusLine": {
+    "type": "command",
+    "command": "node /path/to/Cuesheet/packages/cli/dist/main.js statusline"
+  }
+}
+```
+
+This replaces any status line you already have. The command needs no running
+daemon. Readings update only while an interactive Claude Code session is open,
+so each window shows its age, and a window is dropped once its reset time
+passes.
+
 ### Install the alpha release
 
 [`v0.1.0-alpha`](https://github.com/npyrz/Cuesheet/releases/tag/v0.1.0-alpha) provides a Windows x64 NSIS installer plus macOS DMG and ZIP builds for Apple Silicon and Intel.
@@ -134,7 +161,7 @@ The release workflow builds unsigned convenience installers by default. Signing 
 
 ### Update a source checkout
 
-The app and standalone daemon check this repository's published GitHub releases at startup and every four hours. Check from the app menu, the Desk's updates control, or `npx cuesheet updates`. To check without starting Cuesheet:
+The app and standalone daemon check this repository's published GitHub releases at startup and every four hours. Every merge to `main` publishes a new Latest release. When one is newer than your checkout, the Desk shows **Update your Cuesheet**, and the desktop app also sends a notification while it is in the background. A checkout ahead of or diverged from that release, such as a feature branch, is never told to update. Check from the app menu, the Desk's updates control, or `npx cuesheet updates`. To check without starting Cuesheet:
 
 ```bash
 npm run update:check

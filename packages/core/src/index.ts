@@ -9,6 +9,7 @@ export * from "./repomap.js";
 export * from "./roles.js";
 export * from "./setup.js";
 export * from "./limits.js";
+export * from "./claude-usage.js";
 export * from "./ledger.js";
 export * from "./context.js";
 export * from "./commons.js";

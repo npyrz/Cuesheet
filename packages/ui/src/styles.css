@@ -279,6 +279,23 @@ input:not([type="checkbox"], [type="radio"], [type="range"]):focus {
   background: color-mix(in srgb, var(--warn) 14%, var(--raised));
 }
 
+/* Floats rather than taking a row: the chat workspace is exactly 100dvh, so
+   an in-flow banner above it would push the composer below the window. Top
+   centre, because the bottom holds the composer and the terminal drawer. */
+.update-banner {
+  position: fixed;
+  top: var(--space-5);
+  left: 50%;
+  transform: translateX(-50%);
+  /* Above menus, below a modal scrim: the panel it opens must cover it. */
+  z-index: calc(var(--z-scrim) - 1);
+  max-width: min(32rem, calc(100vw - 2 * var(--space-5)));
+  flex-wrap: wrap;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--warn) 14%, var(--raised));
+}
+
 /* ── Launch surface ──────────────────────────────────────────────────────── */
 
 /*

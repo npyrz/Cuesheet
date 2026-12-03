@@ -354,10 +354,24 @@ confident zero.
 
 Current reporting is necessarily uneven:
 
-- Claude Code exposes limit information only inside a running stream, so its
-  reading is historical and includes when it was seen.
-- Codex reports token usage but no plan-cap window through the captured stream,
-  so its plan status is unknown.
+- Claude Code's headless runs report a status ("not blocked") and a reset
+  time, never a percentage. Its five-hour, seven-day and spend percentages
+  reach Cuesheet only if you set up the status-line relay, `cuesheet
+  statusline` (see the README's "Show Claude Code plan usage"). Claude Code
+  pipes its documented `rate_limits` object to that command, and the relay
+  keeps only those percentages and reset times in
+  `~/.cuesheet/usage/claude-code.json`. The harness reports the five-hour
+  and seven-day windows as measured, and drops each one once its reset time
+  passes. The spend window is printed but not reported, because it can run
+  past 100% and should not trigger `block_at`. A relayed percentage outranks
+  a status overheard in a later run, since usage inside a window only grows.
+  Every Claude Code reading is historical and carries when it was seen.
+  Turning the relay on also lets `block_at` and fallback routing act on
+  Claude Code for the first time.
+- Codex's plan windows are read from `codex app-server`
+  (`account/rateLimits/read`), against a captured response, as measured
+  fractions. If the CLI is missing or does not answer in time, the window is
+  unknown.
 - Ollama is local and reports an unmetered window.
 
 Only a measured fraction can trigger `warn_at`, `block_at`, or fallback
@@ -628,6 +642,16 @@ the browser Desk's normal surface through the Vite proxy.
 |---|---|---|
 | `GET` | `/api/health` | Process health and daemon version. |
 | `GET` | `/api/usage` | Cached usage from every registered harness. |
+| `GET` | `/api/updates` | Last release-check result, from memory. `phase` is `available` when a published release is newer than this checkout. |
+| `POST` | `/api/updates/check` | Start a release check (`202`), then poll `GET /updates`; `409` when no updater is configured. |
+| `POST` | `/api/updates/install` | `{ "confirm": true }` restarts into a downloaded signed installer; `409` unless one is `ready`. |
+| `GET` | `/api/hardware` | Local CPU, RAM and NVIDIA GPU telemetry. |
+| `GET`/`POST` | `/api/providers/:provider/connect` | Read or start browser sign-in for `claude-code` or `codex`. |
+| `GET` | `/api/ollama/library` | Installed Ollama tags and any transfer in progress. |
+| `GET` | `/api/ollama/recommendations` | llmfit model recommendations for this machine. |
+| `POST`/`DELETE` | `/api/ollama/models` | `{ "name": "tag" }` installs or removes an Ollama model. |
+| `GET`/`PUT` | `/api/ollama/gpu-policy` | This device's GPU offload profile. |
+| `GET` | `/api/ollama/placement?model=TAG` | GPU layers one installed model would get under the current profile. |
 | `GET` | `/api/migrations` | What earlier boots migrated on disk, oldest first. |
 | `GET` | `/api/commons` | List Commons facts. |
 | `POST` | `/api/commons` | Write a fact and regenerate projections. |
@@ -680,6 +704,16 @@ the browser Desk's normal surface through the Vite proxy.
 | `POST` | `/api/projects/:id/git/message` | `{ "paths": [...] }` drafts a summary and description with a local Ollama model. |
 | `POST` | `/api/projects/:id/uploads?name=...` | Body is one file's raw bytes (`application/octet-stream`, 25 MB max). Answers `201 { id, name, size, type }`; the path is never returned. |
 | `POST` | `/api/projects/:id/chat-turns` | `{ "prompt", "parent"?, "attachments"?: [id, ...] }`. At most 8 ids from `uploads`; the daemon resolves them to files under `.cuesheet/uploads/` and lists their paths in each agent's brief. A turn may be attachments only. |
+| `GET` | `/api/projects/:id/chats` | The project's chat threads. |
+| `GET` | `/api/projects/:id/chats/:chatId/turns` | One thread's turns. |
+| `GET` | `/api/projects/:id/chat-models` | Ready models the router may choose from. |
+| `GET`/`PUT` | `/api/projects/:id/chat-memory` | Read `CUESHEET.md` (with `imported` agent context while it is blank), or save `{ "text", "revision" }`; a stale `revision` is refused with `409`, and more than 32 KiB with `413`. |
+| `GET` | `/api/projects/:id/terminals` | List the project's terminal sessions. |
+| `POST` | `/api/projects/:id/terminals` | Open a session in the project root (`201`). |
+| `POST` | `/api/projects/:id/terminals/:tid/input` | `{ "command": "..." }` runs one command line. Not a PTY: stdin is closed. |
+| `POST` | `/api/projects/:id/terminals/:tid/stop` | Stop the running command. |
+| `DELETE` | `/api/projects/:id/terminals/:tid` | Close the session. |
+| `WS` | `/api/projects/:id/terminals/:tid/ws` | Stream a session's output. |
 
 `POST /api/projects/:id/chat-turns` also accepts `"access": "full"`. That one
 turn's lead runs outside the CLI sandbox: Claude Code with
@@ -714,11 +748,15 @@ curl -X POST http://127.0.0.1:7373/api/projects/PROJECT_ID/runs \
 
 The terminal client uses these same routes. From a built source checkout, use
 `npx cuesheet project add /path/to/project` to register a project and
-`npx cuesheet run --project PROJECT_ID --cuesheet ship "prompt"` to queue its
-configured cuesheet. `run` prints the run id; `runs`, `show`, and `stop`
-inspect or control it. `stations` lists configured Stations and cuesheets,
-`context` prints the context audit, and `answer STANDBY_ID go|no` answers a waiting Gate. Running inside a
-registered project makes `--project` optional.
+`npx cuesheet run --project PROJECT_ID "prompt"` to start an auto-routed chat.
+The client refuses `--cuesheet`, because chats route automatically; a named
+cuesheet is queued through `POST /api/projects/:id/runs`, as in the example
+above. `run` prints the run id; `runs`, `show`, `stop` and `rewind` inspect or
+control it. `models` lists ready chat models, `stations` lists configured
+Stations and cuesheets, `context` prints the context audit, `updates` runs a
+release check, and `answer STANDBY_ID go|no` answers a waiting Gate. Running
+inside a registered project makes `--project` optional. `statusline` is the
+exception: it reads Claude Code's status-line JSON on stdin and needs no daemon.
 
 ## Development
 
@@ -780,6 +818,8 @@ on Windows):
 ├── projects.json
 ├── commons/
 ├── commons-inbox/
+├── usage/
+│   └── claude-code.json   (only with the status-line relay)
 └── projects/
     └── <project-id>/
         ├── cuesheet.toml
@@ -918,10 +958,13 @@ Switch back to the original project to see its record and stream.
 
 ### The usage strip does not show a percentage
 
-That is usually the honest result, not a probe failure. Codex exposes no plan
-window in the captured stream. Claude Code reports useful limit state only
-inside runs, and local Ollama is unmetered. Only a real measured fraction is
-drawn and allowed to block work.
+That is usually the honest result, not a probe failure. Local Ollama is
+unmetered, and Codex shows unknown when `codex app-server` is missing or does
+not answer in time. Claude Code shows a percentage only once the status-line
+relay is set up and an interactive Claude Code session on a Pro, Max or Ultra
+plan has received its first response. Without the relay it shows the status
+overheard in the last run. Only a real measured fraction is drawn and allowed
+to block work.
 
 ### A Gate held even though one reviewer passed
 

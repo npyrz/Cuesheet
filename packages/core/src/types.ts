@@ -541,12 +541,13 @@ export interface Verdict {
  * **It is a union, and that is the entire design.** Three findings from the
  * shipped harnesses say a single `used: number` cannot be honest:
  *
- * - `claude-code` reports a *status*, not a fraction, and only from inside a
- *   run. `allowed` means "not yet blocked", which is not the same claim as
- *   "0% consumed" — and a bar drawn at 0% is a confident lie in the direction
- *   that gets someone cut off mid-task.
- * - `codex` reports no plan window at all. Its silence has to look different
- *   from a measurement.
+ * - `claude-code`'s run stream reports a *status*, not a fraction. `allowed`
+ *   means "not yet blocked", which is not the same claim as "0% consumed" —
+ *   and a bar drawn at 0% is a confident lie in the direction that gets
+ *   someone cut off mid-task. (A percentage arrives only through the opt-in
+ *   status-line relay; see `claude-usage.ts`.)
+ * - `codex` answers only when its app server does. Its silence has to look
+ *   different from a measurement.
  * - A local model cannot run out. A percentage there is a lie in the opposite
  *   direction, and a bar chart cannot draw it at all.
  *

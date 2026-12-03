@@ -27,6 +27,8 @@
  */
 import {
   checkPath,
+  claudeUsageFile,
+  readClaudeUsage,
   writeDeniedByRole,
   type Confinement,
   type HarnessProbe,
@@ -57,12 +59,19 @@ export interface ClaudeCodeOptions {
   bin?: string;
   /** Falls back to `--permission-mode acceptEdits`. See the note below. */
   permissionMode?: string;
+  /**
+   * Where `cuesheet statusline` relays Claude Code's measured usage; `null`
+   * reads nothing. Injectable so a test never reads the developer's real file.
+   */
+  usageFile?: string | null;
 }
 
 export function createClaudeCodeHarness(
   options: ClaudeCodeOptions = {},
 ): Harness {
   const bin = options.bin ?? CLAUDE_BIN;
+  const usageFile =
+    options.usageFile === undefined ? claudeUsageFile() : options.usageFile;
 
   // Survives between runs, and is lost on restart — which is right rather than
   // a shortcoming. A window remembered across a restart is of unknown age;
@@ -131,21 +140,24 @@ export function createClaudeCodeHarness(
     },
 
     async usage(): Promise<UsageWindow[]> {
-      // **There is nothing to poll.** The CLI reports limits as
-      // `rate_limit_event` lines *inside* a run, never as a queryable command,
-      // so this cannot go and look — it reports what the last run overheard.
-      // That is why the windows carry `seenAt`: the answer is always
-      // historical, and a strip that forgets it draws this morning's five-hour
-      // window as though it were now.
+      // **There is still nothing to poll.** Two sources, both historical,
+      // which is why every window carries `seenAt`:
       //
-      // Held on the harness instance rather than in the daemon because the
-      // daemon polls `usage()`, and that is the whole seam. Wiring this needed
-      // no change to the `Harness` interface — which is what the plan's
-      // Deferred table predicted when it left the method returning `[]`.
+      // - What Claude Code's *status line* last measured, relayed to a file
+      //   by `cuesheet statusline` (see `core/claude-usage.ts`). The only
+      //   documented source of a percentage; present only if the user wired
+      //   the relay into their Claude Code settings.
+      // - What the last run here *overheard* as `rate_limit_event` lines: a
+      //   status, never a percentage, but the only source that knows about
+      //   overage.
       //
-      // Empty until a run has happened. The daemon turns that into an explicit
-      // `unknown` row rather than an empty strip.
-      return lastSeen;
+      // Merged by window name: a measurement beats a status, and age decides
+      // between two of a kind (see `mergeUsage`). Without the relay this is the
+      // old behaviour; with neither, it is empty and the daemon turns that
+      // into an explicit `unknown` row rather than an empty strip.
+      const measured =
+        usageFile === null ? [] : await readClaudeUsage(usageFile);
+      return mergeUsage(measured, lastSeen);
     },
 
     contextFiles,
@@ -719,10 +731,10 @@ export function mapRateLimit(value: unknown): UsageWindow[] {
   // allowance ends, so a runtime that reports it is in overage has reported
   // that the plan window is spent. That is `used: 1` as a fact.
   //
-  // It matters out of proportion to its size: it is the only path by which any
-  // shipped harness reaches `state: "measured"`, and therefore the only way
-  // the pre-run check of Step 38 can refuse a run on real data rather than on
-  // a test double.
+  // It matters out of proportion to its size: without the status-line relay
+  // it is the only path by which this harness reaches `state: "measured"`,
+  // and therefore the only way the pre-run check of Step 38 can refuse a
+  // Claude Code run on real data.
   const inOverage = info["isUsingOverage"] === true;
 
   const windows: UsageWindow[] = [
@@ -750,6 +762,44 @@ export function mapRateLimit(value: unknown): UsageWindow[] {
   }
 
   return windows;
+}
+
+/**
+ * Relayed measurements and overheard statuses, one row per window name.
+ *
+ * Both sources name the plan window `five_hour`, so without this the strip
+ * would draw the same window twice — once as a bar and once as "not blocked".
+ *
+ * **A measurement beats a status, whatever their ages.** The obvious rule was
+ * "newer wins", and it hid the bar after every Cuesheet run: the run's
+ * overheard `not-blocked` is always newer than the relay file. But a relayed
+ * percentage that has not reset is a floor — usage in a window only grows —
+ * while "not blocked" adds nothing to it. Age decides only between two rows of
+ * the same kind, so an overheard overage (`used: 1`) newer than the relay
+ * still replaces it.
+ */
+export function mergeUsage(
+  measured: readonly UsageWindow[],
+  overheard: readonly UsageWindow[],
+): UsageWindow[] {
+  const seen = (window: UsageWindow): number => {
+    const at = "seenAt" in window ? window.seenAt : undefined;
+    const parsed = at === undefined ? NaN : Date.parse(at);
+    return Number.isFinite(parsed) ? parsed : -Infinity;
+  };
+  const rows = new Map<string, UsageWindow>();
+  for (const window of [...measured, ...overheard]) {
+    const current = rows.get(window.window);
+    const isMeasured = window.state === "measured";
+    const wasMeasured = current?.state === "measured";
+    if (
+      current === undefined ||
+      (isMeasured && !wasMeasured) ||
+      (isMeasured === wasMeasured && seen(window) > seen(current))
+    )
+      rows.set(window.window, window);
+  }
+  return [...rows.values()];
 }
 
 /** Epoch seconds to an ISO string, or nothing when the field is absent. */

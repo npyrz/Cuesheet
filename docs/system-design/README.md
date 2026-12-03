@@ -22,7 +22,7 @@ The project is on the **beta development track**, but the latest published relea
 flowchart TB
     Desk[React Desk - current]
     Electron[Electron shell - current]
-    CLI[CLI - planned]
+    CLI[cuesheet CLI]
     Daemon[cuesheetd HTTP and WebSocket API]
     Runtime[Per-project runtime]
     Harnesses[Harness registry and adapters]

@@ -44,10 +44,21 @@ to establish ancestry; unknown history is refused rather than overwritten.
 ## Check from any client
 
 Source app and standalone daemon check at startup and every four hours.
-The Desk offers **check for updates** on the launcher, an **updates** button
-in a project, and a command palette action. The desktop menu uses the same
-API. `npx cuesheet updates` checks through the daemon without needing an active
-project. The independent `npm run update:check` command needs no running daemon.
+The Desk offers **check for updates** on the launcher and under **Project
+settings**. The desktop menu uses the same API. `npx cuesheet updates` checks
+through the daemon without needing an active project. The independent
+`npm run update:check` command needs no running daemon.
+
+Every push to `main` (every merged pull request) publishes a Latest release.
+When the last check found one newer than this checkout (`phase: "available"`),
+the Desk shows a dismissible **Update your Cuesheet** notice that opens the
+update steps. It reads `GET /updates` every five minutes, which answers from
+memory and makes no network request. Dismissing it silences only that release.
+The desktop app also sends one OS notification per release, after its own
+four-hourly check, unless its window is focused. An open pull request does not
+trigger a notice: a source install moves only to published releases, never to
+a branch tip. A checkout that is ahead of or diverged from the release, such
+as a feature branch, is never told to update.
 
 | Route | Source behavior |
 |---|---|
@@ -59,7 +70,8 @@ Checks send ordinary GitHub API/Git requests; they do not upload prompts, run
 history or telemetry. Offline/rate-limit errors leave the checkout usable.
 No account token is required for this public repository. Unsigned packaged
 apps have no source checkout to update; rebuild/install them manually or use
-the optional signed installer updater below.
+the optional signed installer updater below. They run no release check, so
+they also show no update notice.
 
 ## Step 54 acceptance
 

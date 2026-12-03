@@ -5,9 +5,13 @@
 import { readFile, realpath } from "node:fs/promises";
 import nodePath from "node:path";
 import {
+  claudeUsageFile,
   type ContextLoadAudit,
   daemonLockFile,
+  describeClaudeUsage,
   hostEnv,
+  readClaudeUsage,
+  recordClaudeStatusline,
   type ContextAudit,
   type HostEnv,
   type ListedProject,
@@ -21,6 +25,8 @@ export interface CliOptions {
   output?: (line: string) => void;
   error?: (line: string) => void;
   fetcher?: typeof fetch;
+  /** `statusline` reads Claude Code's JSON from here; tests supply it. */
+  stdin?: () => Promise<string>;
 }
 
 class CliError extends Error {}
@@ -43,6 +49,8 @@ Commands:
                                    Undo a finished run's own changes; --check
                                    only reports whether it would apply
   answer <standby-id> <go|no>      Answer a waiting Gate
+  statusline                       Claude Code status-line command: records
+                                   plan usage for the Desk (needs no daemon)
 
 Run from a registered project's directory, or pass --project ID.
 Start the daemon with npx cuesheetd before using this client.`;
@@ -63,6 +71,28 @@ export async function runCli(
     const [command, ...rest] = args;
     if (command === undefined || command === "help" || command === "--help") {
       write(HELP);
+      return 0;
+    }
+    if (command === "statusline") {
+      // Claude Code runs this on every status-line refresh, so it never needs
+      // the daemon and never fails: a status line that errors is shown to the
+      // user in their terminal, and the next refresh retries anyway.
+      if (rest.length > 0) throw new CliError("Usage: cuesheet statusline");
+      const file = claudeUsageFile(env);
+      let payload: unknown = null;
+      try {
+        payload = JSON.parse(await (options.stdin ?? readStdin)());
+      } catch {
+        // Not JSON: nothing to record, but still print the last reading.
+      }
+      try {
+        await recordClaudeStatusline(payload, file);
+      } catch {
+        // Unwritable home directory or a rename race with another session.
+      }
+      write(
+        describeClaudeUsage(await readClaudeUsage(file, Date.now(), true)),
+      );
       return 0;
     }
     const parsed = parse(rest);
@@ -344,6 +374,14 @@ export async function runCli(
     fail(cause instanceof Error ? cause.message : String(cause));
     return 1;
   }
+}
+
+/** All of stdin, or nothing when a person ran the command at a terminal. */
+async function readStdin(): Promise<string> {
+  if (process.stdin.isTTY) return "";
+  const chunks: Buffer[] = [];
+  for await (const chunk of process.stdin) chunks.push(chunk as Buffer);
+  return Buffer.concat(chunks).toString("utf8");
 }
 
 interface Parsed {
