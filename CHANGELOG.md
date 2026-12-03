@@ -21,7 +21,7 @@ arrived in that build. Published tags below identify actual installers.
 - **Update your Cuesheet** notice. When a merge to `main` publishes a release newer than your checkout, the Desk shows a dismissible notice that opens the update steps. The desktop app also sends one notification per release while it is in the background. Unsigned packaged installers have no update check, so they get no notice.
 - Shared memory redesign: edit, preview and "what agents see" views, an outline, a byte-accurate 32 KiB meter, a side-by-side view when a save conflicts (your draft is kept), and a prompt before discarding unsaved edits. Projects with only `AGENTS.md`/`CLAUDE.md` adopt them explicitly instead of on the first save.
 
-- Pocket: opt-in QR phone pairing, 24-hour revocable device sessions, private Tailscale HTTPS setup, and a foreground phone view for pending permissions and Gate Holds with GO/NO. A separate restricted listener exposes redacted summaries; the Desk API refuses non-loopback binds. Physical phone/tailnet acceptance and background push delivery remain open.
+- Pocket (phone pairing and the restricted listener) is retired from the product and out of the v1 scope.
 
 - Context cost audit in the Desk and `cuesheet context --runs N`: current declared files, projection subtotals, per-Station and repeated-cue estimates through a read-only daemon route. The Desk also displays prompt token estimates and files omitted from Gate reviews.
 
@@ -65,7 +65,7 @@ arrived in that build. Published tags below identify actual installers.
 
 ### Compatibility and known limits
 
-- The beta release bar remains open: relative workspaces currently resolve against daemon cwd, published-release profile coverage needs updating, and dependency findings need triage. Pocket pairing is implemented; physical tailnet/phone and Windows UI acceptance remain open. Caller automation, On-Call and background phone push are not implemented.
+- The v1 release bar remains open: relative workspaces currently resolve against daemon cwd, published-release profile coverage needs updating, and dependency findings need triage. Caller automation and On-Call are not implemented.
 - Five historical published releases have captured profiles, including the first SQLite release; ten later published builds lack captures as of 2026-10-06. SQLite-to-files conversion is unsupported; incompatible selection leaves the database untouched.
 - Signed release jobs refuse to publish without signing/notarization credentials. Local unsigned development builds remain available.
 

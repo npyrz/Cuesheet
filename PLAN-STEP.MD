@@ -70,9 +70,9 @@ One UI build, three consumers (browser, Electron, later the phone). That is the 
 | 12 · The Commons | 46–50 | 🔵 beta | ✅ **Done.** Facts are committed files, projections are byte-stable, captures wait for approval, MCP recall reaches the long tail, and an operator-owned remote moves them between machines without hiding conflicts |
 | 13 · A product other people can use | 51–56 | 🔵 beta → **`v0.5.0-beta`** | **Implementation landed; release acceptance reopened.** Phase 13 merged into `beta` in `54936cb`. Five historical profiles replay, but ten subsequently published builds lack captures as of this audit. Step 53’s continuing criterion is incomplete; close Phase 16 before declaring beta ready |
 | 14 · The context economy | 57–62 | 🔵 pulled forward | ✅ **Steps 57–62 done.** 57 was pulled forward into Step 39 where the ledger needed it; 58 bounds every brief in whole files, gives Gates path rules, and decides a skip before the reviewer is paid; 59 projects a byte-stable repo map and saved one discovery call before the first edit in each of two paired real-Claude fixture tasks; 60 undoes a run from its record — its *own* record, which the step had to create first; 61 runs the operator's commands between Stations whatever ran them, and answers the capability question with typed members rather than a bag; 62 audits current declared context costs in the Desk and CLI, with observed ledger-based pricing |
-| 15 · Pocket | 63 | 🟢 1.0 | **Source implemented; automated checks pass both platforms.** HTTP/browser walkthrough on macOS; real tailnet/physical-phone and Windows UI acceptance stay open |
+| 15 · Pocket | 63 | ⛔ out of v1 | **Retired 2026-12-02.** The listener and pairing UI were removed from the product; Step 63 below is history, not an open criterion |
 | 16 · Close release gaps | 64–67 | 🔵 beta release | **Step 64 implemented in source** (verified on Windows; macOS awaits CI). ⬜ Profile coverage, dependency triage, and candidate acceptance/publication |
-| 17 · Finish the 1.0 bar | 68–71 | 🟢 1.0 | ⬜ Security/fuzzing, backup/restore, Linux, and independent harness acceptance; also finish Step 63 |
+| 17 · Finish the 1.0 bar | 68–71 | 🟢 1.0 | ⬜ Security/fuzzing, backup/restore and independent harness acceptance. Linux and Step 63 are out of v1 scope |
 | 18 · Workflow extensions | 72–77 | ⚪ proposed after release closure | ⬜ Research-backed proposals; none implemented by this audit |
 
 **Branch checkpoint (2026-10-06):** this audit started from clean `beta` at `d92b689`. Phase 13 and its stop-test fix are already merged via `54936cb`; the old merge blocker is closed. [Release run 37505975254](https://github.com/npyrz/Cuesheet/actions/runs/37505975254) passed all five checks and unsigned packaging on macOS and Windows, then published [`build-37505975254-d92b689`](https://github.com/npyrz/Cuesheet/releases/tag/build-37505975254-d92b689). This is a development prerelease, not the named beta milestone. Source package versions remain `0.1.0-alpha`; no `v0.5.0-beta` or `1.0.0` release exists. This audit changed documentation only and did not push, merge, tag or publish.
@@ -190,11 +190,11 @@ Verified first against `mock` writing and `claude-code` (Anthropic) reviewing �
 - [x] Repository contribution, security and harness docs, community templates and changelog-backed release notes — **Step 55, done in source**. GitHub private reporting is enabled; new files and issue forms take effect on GitHub when merged/pushed to the relevant branch
 
 **Beta → 1.0**
-- [ ] **M3 · Pocket** — QR pairing, tailnet serving, mobile standby. **Step 63 implements the source and proves actual HTTP queues plus the built browser UI.** Real tailnet/physical-phone and Windows acceptance remain open. Foreground delivery is explicit; background push is not built
+- [~] **M3 · Pocket (retired from v1, 2026-12-02; the text below is the historical record)** — QR pairing, tailnet serving, mobile standby. **Step 63 implements the source and proves actual HTTP queues plus the built browser UI.** Real tailnet/physical-phone and Windows acceptance remain open. Foreground delivery is explicit; background push is not built
 - [ ] Security review of the daemon's network surface, pairing tokens, and redaction pack. The README already promises "not audited" — 1.0 is where that stops being acceptable
 - [ ] Leash enforcement fuzzed, not just unit-tested
 - [ ] `docs/harnesses.md` published and a third-party harness proven to work against it
-- [ ] Linux builds — a planned target; the current README correctly excludes it from tested, packaged platforms
+- [ ] Linux builds — **post-v1, not in the v1 scope**; a planned target; the current README correctly excludes it from tested, packaged platforms
 - [ ] Documented backup/restore of `~/.cuesheet`
 
 **Explicitly post-1.0** — README milestones M6 (Caller), M7 (On-Call), M8 (Fleet), M9 (Ecosystem). On-Call is a headline section and it will feel odd to defer, but it is opt-in, armed deliberately, and depends on Gates being battle-tested first. Shipping it before gates have real mileage is how you get a 3am patch nobody trusts.
@@ -2453,7 +2453,7 @@ the merged source on Windows; it does not add a Windows UI walkthrough.
 
 ---
 
-# Phase 15 · Pocket
+# Phase 15 · Pocket *(retired from v1 on 2026-12-02; kept as history)*
 
 ### Step 63 — Phone pairing and mobile standby *(source implemented; device acceptance open)*
 
@@ -2603,35 +2603,35 @@ build-37505975254-d92b689
 
 ### Step 67 — Candidate acceptance and named beta
 
-- [ ] Drive the full Desk by keyboard on macOS and Windows: palette, project switch, run selection, modal Tab/Shift+Tab containment, Escape and focus restoration. Confirm the Windows shortcut hint, 16px tray decision and enabled-system notification toast; retain evidence rather than inferring UI behavior from unit tests.
+- [ ] Drive the full Desk by keyboard on macOS and Windows: composer, project switch, run selection, modal Tab/Shift+Tab containment, Escape and focus restoration. Confirm the Windows shortcut hint, 16px tray decision and enabled-system notification toast; retain evidence rather than inferring UI behavior from unit tests.
 - [ ] Have a person unfamiliar with the project complete the first run from the written guide; record failures and remedies. Preserve Step 43’s missing original record as a historical limitation; retain a new actual gate record for future replay instead of silently replacing that criterion.
 - [ ] On the exact candidate, run all five checks on both OSes, test the documented Node 22 source path, source updating from published tags, interrupted-run recovery and profile replay. Refresh the release/advisory inventories after any code/dependency change.
-- [ ] Prepare consistent `0.5.0-beta` workspace/lockfile versions, dated changelog, truthful README/release/Pocket documentation and reviewed release notes. Verify the named-tag procedure; current push automation only makes development builds.
+- [ ] Prepare consistent `1.0.0` workspace/lockfile versions (replacing `0.5.0-beta`; see the v1 scope decision), dated changelog, truthful README/release documentation (no Pocket) and reviewed release notes. Verify the named-tag procedure; current push automation only makes development builds.
 - [ ] Publish the named beta only after the preceding criteria pass and the maintainer authorizes publication; verify attached assets/source update selection and capture its profile afterward. Advance the next development version deliberately.
 
-**Done when:** an identifiable beta candidate satisfies the above criteria and `v0.5.0-beta` is actually published. Until publication, call it a candidate. Signing remains optional.
+**Done when:** an identifiable beta candidate satisfies the above criteria and `v1.0.0` is actually published (the intermediate `v0.5.0-beta` stop is dropped). Until publication, call it a candidate. Signing remains optional.
 
 ---
 
 # Phase 17 · Finish the 1.0 bar
 
-Finish **Step 63 physical tailnet/phone and Windows UI acceptance** alongside this phase. The acceptance below elaborates existing exit criteria; it does not replace them.
+Step 63 (Pocket) and Step 70 (Linux) are out of v1. The acceptance below elaborates existing exit criteria; it does not replace them.
 
 ### Step 68 — Security review and leash fuzzing
 
-- [ ] Independently review Desk HTTP/WebSocket/MCP and Pocket boundaries, origins/hosts, pairing/revocation, file/path handling, subprocess permissions and diagnostics redaction; resolve findings and publish the actual reviewed scope.
-- [ ] Fuzz injected platform path semantics and exercise real symlink/junction escapes, drive/UNC paths and malformed requests. Separately settle the pre-vendor redaction policy and its limits; Pocket summary redaction alone does not satisfy it.
+- [ ] Independently review Desk HTTP/WebSocket/MCP, terminal, embedded-browser and per-turn full-access boundaries, origins/hosts, pairing/revocation, file/path handling, subprocess permissions and diagnostics redaction; resolve findings and publish the actual reviewed scope.
+- [ ] Fuzz injected platform path semantics and exercise real symlink/junction escapes, drive/UNC paths and malformed requests. Separately settle the pre-vendor redaction policy and its limits; Pocket is retired, so no summary redaction exists to lean on.
 
 **Done when:** the independent review and reproducible fuzz corpus are recorded, required fixes pass both platforms, and security docs accurately describe the remaining boundaries.
 
 ### Step 69 — Documented backup and verified restore
 
-- [ ] Specify a stopped-daemon whole-profile backup initially: registry, configs, SQLite/files history, Commons Git state/inbox and migration state; exclude vendor credentials and decide whether Pocket devices must be revoked on restore.
+- [ ] Specify a stopped-daemon whole-profile backup initially: registry, configs, SQLite/files history, Commons Git state/inbox and migration state; exclude vendor credentials and no Pocket device state remains to revoke.
 - [ ] Restore into a disposable profile on each OS and compare records, events, diffs, memory and project relocation. Refuse incompatible newer state safely. If adding live backup, use a consistent SQLite snapshot mechanism; [SQLite’s backup API](https://www.sqlite.org/backup.html) provides one rather than independently copying active WAL files.
 
 **Done when:** an operator can follow a published backup/restore guide and the restore drill preserves the checked data. This closes the existing 1.0 requirement without claiming an unbuilt live-backup API.
 
-### Step 70 — Linux distribution and acceptance
+### Step 70 — Linux distribution and acceptance *(post-v1; not a v1 criterion)*
 
 - [ ] Choose supported Linux versions/architectures, add CI and installer targets, and exercise native harness spawn/stop, SQLite, desktop launch/tray, source updates and Pocket on that target.
 
@@ -2792,7 +2792,7 @@ Evidence: `terminal.test.ts` runs real PowerShell on Windows (output, exit codes
 
 These are findings, not ticks. Open steps above keep their own criteria.
 
-1. **Decide what "v1" is.** Step 67 targets `v0.5.0-beta`, and Phase 17 is the 1.0 bar. Line 5 of this document retires Pocket, the dashboard and the command palette. Steps 63, 67 and 68 and the `[Unreleased]` changelog still require or advertise them. Settle the scope, then rewrite the open criteria to match instead of leaving them silently unmet. Automation publishes only `build-*` tags, and there is no named-tag procedure yet (Step 67).
+1. **v1 scope — decided 2026-12-02 (reverse it here if you disagree).** v1 is the project-chat desktop harness with automatic model routing, the terminal and browser panels, and the CLI, on Windows and macOS. Out of v1: Pocket and phone delivery (Phase 15, Steps 63 and 77), the dashboard and command palette (already retired), and Linux (Step 70). One named release, `v1.0.0`, replaces the `v0.5.0-beta` stop. Steps 63, 67, 68, 69 and 70 and the changelog's Pocket lines were rewritten to match. **Still open:** automation publishes only `build-*` tags and there is no named-tag procedure (Step 67); workspace versions are still `0.1.0-alpha`; Step 77 and the README's Pocket text are not yet reworded.
 2. **Release notes overclaim.** `scripts/release-notes.mjs` says every installer is signed, notarized and auto-updating. `release.yml` builds unsigned installers unless `CUESHEET_SIGNED_RELEASE` is set, and unsigned builds have no updater. Pass that variable to the publish job and branch the "Installing" text.
 3. **Unsigned packaged installs never check for updates.** In `desktop/src/main.ts`, `updates` stays undefined when signing is off, and the four-hourly timer needs `updates || !app.isPackaged`. Those users get no notice. A release-check-only service that compares the app version with Latest would close this.
 4. **Steps 65, 66, 68 and 69 are open.** They cover profiles for the published builds since 2026-10-06, the advisory triage, the security review and the backup and restore drill. Add to the security scope the terminal routes, the embedded browser, per-turn full access, and the DNS-rebinding exposure the terminal section records for the other daemon routes.
