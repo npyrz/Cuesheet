@@ -23,6 +23,8 @@ export interface CuesheetBridge {
   /** `process.platform` from the main process — "darwin", "win32", … */
   platform: string;
   daemonPort?: number;
+  /** The shell can host a real browser view (`<webview>`) for the browser panel. */
+  embeddedBrowser?: boolean;
   chooseDirectory?: () => Promise<string | null>;
   /**
    * Tell the shell which project the Desk is showing, `null` for none.

@@ -11,7 +11,7 @@ import {
 import type { Run } from "@cuesheet/core";
 import { startDaemon } from "./server.js";
 import { harnessRuntime } from "./runtime.js";
-import { planChat } from "./chat.js";
+import { chatModels, planChat } from "./chat.js";
 
 describe("project chat", () => {
   it.each(["files", "sqlite"] as const)(
@@ -173,5 +173,83 @@ describe("project chat", () => {
         capped: [],
       }).agents.map((a) => a.station.id),
     ).toEqual(["b"]);
+  });
+  it("keeps local models on the roster beside connected providers", () => {
+    // A configured cloud seat replaces that provider's default seat; it must
+    // not replace Ollama's. Local models are added whenever the server is up,
+    // smallest first, and a pinned model that is not pulled drops out alone.
+    const configured = [
+      { id: "codex", harness: "codex", role: "engineer" as const },
+      { id: "claude", harness: "claude-code", role: "engineer" as const },
+      {
+        id: "gone",
+        harness: "ollama",
+        model: "not-pulled:7b",
+        role: "worker" as const,
+      },
+    ];
+    const seats = chatModels(
+      configured,
+      [
+        { harness: "codex", installed: true, authed: true },
+        { harness: "claude-code", installed: true, authed: true },
+        {
+          harness: "ollama",
+          installed: true,
+          authed: true,
+          models: ["qwen2.5-coder:14b", "qwen3:1.7b"],
+          modelBytes: { "qwen2.5-coder:14b": 9e9, "qwen3:1.7b": 1.4e9 },
+        },
+      ],
+      "/repo",
+    );
+    expect(seats.map((s) => [s.id, s.harness, s.role])).toEqual([
+      ["codex", "codex", "engineer"],
+      ["claude", "claude-code", "engineer"],
+      ["ollama/qwen3:1.7b", "ollama", "worker"],
+      ["ollama/qwen2.5-coder:14b", "ollama", "worker"],
+    ]);
+    // And the built-in router puts one to work as the planner, while a
+    // provider that can edit leads.
+    const plan = planChat("Fix the failing test", seats, {
+      team: true,
+      capped: [],
+    });
+    const roles = plan.agents.map((a) => [a.assignment, a.station.harness]);
+    expect(roles).toEqual([
+      ["planner", "ollama"],
+      ["lead", "codex"],
+    ]);
+  });
+  it("sends UI work to Claude Opus in the built-in router too", () => {
+    const stations = [
+      { id: "codex", harness: "codex", role: "engineer" as const },
+      { id: "claude", harness: "claude-code", role: "engineer" as const },
+    ];
+    const lead = (prompt: string, model?: string) =>
+      planChat(prompt, stations, {
+        team: false,
+        capped: [],
+        ...(model ? { model } : {}),
+      });
+    const ui = lead("Fix the CSS so the modal fits on mobile");
+    expect(ui.agents.at(-1)?.station).toMatchObject({
+      harness: "claude-code",
+      model: "opus",
+    });
+    expect(ui.reason).toContain("Claude Opus");
+    // Ordinary edits keep the built-in preference.
+    expect(lead("Fix the failing test").agents.at(-1)?.station.harness).toBe(
+      "codex",
+    );
+    // "Restyle" was no change verb, so this used to be a conversation.
+    expect(lead("Restyle the toolbar").agents.at(-1)?.station).toMatchObject({
+      harness: "claude-code",
+      model: "opus",
+    });
+    // A seat the user picked for this turn wins, without a misleading note.
+    const picked = lead("Restyle the toolbar", "codex");
+    expect(picked.agents.at(-1)?.station.harness).toBe("codex");
+    expect(picked.reason).toBe("Selected model");
   });
 });

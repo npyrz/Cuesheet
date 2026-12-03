@@ -74,6 +74,74 @@ export function chatModels(
   return seats;
 }
 
+/** The Claude Code tier every UI turn is led on. See `isUiWork`. */
+export const UI_MODEL = "opus";
+
+/**
+ * A prompt about user-interface work: components, styling, layout of a screen,
+ * anything someone will look at. Such a turn is led by Claude Code on Opus,
+ * a standing user preference, enforced in code rather than asked of the router
+ * for the same reason the image rule is: a small local router reads the
+ * request and picks itself anyway.
+ *
+ * Deliberately narrow, because a false positive puts an ordinary turn on the
+ * most expensive tier. Words that are UI words only some of the time are left
+ * out: bare "interface" (this codebase is full of TypeScript ones), "design"
+ * ("design the schema"), "layout" ("directory layout"), "react" ("the daemon
+ * should react to…"), "page" ("a page of results").
+ */
+export function isUiWork(prompt: string): boolean {
+  // Pasted code is evidence about the code, not about what is being asked.
+  const text = prompt.replace(/```[\s\S]*?(?:```|$)/g, " ");
+  return (
+    /\b(?:ui|ux|gui|frontend|front[- ]end|user[- ]interfaces?|css|scss|sass|tailwind|stylesheets?|styling|restyle|responsive|dark mode|light mode|themes?|theming|animations?|animate|buttons?|modals?|dialogs?|sidebars?|nav ?bars?|toolbars?|tooltips?|dropdowns?|icons?|fonts?|typography|colou?r schemes?|look and feel|mock-?ups?|wireframes?)\b/i.test(
+      text,
+    ) ||
+    /\b(?:landing|login|sign-?in|settings|home|web)\s?pages?\b/i.test(text) ||
+    /\b(?:react|vue|svelte|angular)\s+(?:components?|apps?|hooks?|views?)\b/i.test(
+      text,
+    ) ||
+    /\b[\w./-]+\.(?:tsx|jsx|css|scss|sass|less|html?|vue|svelte)\b/i.test(text)
+  );
+}
+
+/**
+ * UI work that asks for something to be built or changed, rather than a
+ * question about UI. Both routers otherwise classify by their own verbs, and
+ * neither knew "restyle" or "polish" — so "restyle the toolbar" was a
+ * conversation, and "create a cool ui" could be judged a text answer.
+ */
+export function uiChange(prompt: string): boolean {
+  return (
+    isUiWork(prompt) &&
+    /\b(?:create|make|build|add|design|redesign|restyle|style|polish|improve|tweak|fix|update|change|rework|redo)\b/i.test(
+      prompt,
+    )
+  );
+}
+
+/**
+ * The lead of a UI turn, and what the routing card should say about it. A
+ * model pinned in `cuesheet.toml` is kept, for the reason `tuneSeat` gives;
+ * the note says so instead of letting the user assume Opus ran.
+ */
+export function uiLead(seat: Station): { station: Station; note: string } {
+  if (seat.harness !== "claude-code")
+    return {
+      station: seat,
+      note: " (UI work goes to Claude Opus; no Claude Code seat could lead.)",
+    };
+  if (seat.model && seat.model !== UI_MODEL)
+    return {
+      station: seat,
+      note: ` (UI work goes to Claude Opus; seat pinned to ${seat.model}.)`,
+    };
+  return {
+    station: { ...seat, model: UI_MODEL },
+    note: " (UI work: Claude Opus.)",
+  };
+}
+
 export function planChat(
   prompt: string,
   seats: Station[],
@@ -96,12 +164,11 @@ export function planChat(
     /\b(poem|story|paragraph|haiku|email|project memory|project notes)\b/i.test(
       classify,
     ) && !/\b(file|repo|codebase|disk)\b/i.test(classify);
-  const changes =
-    !textOnly &&
-    !inquiry &&
+  const asksChange =
     /\b(fix|make|add|build|implement|update|create|rename|change|remove|edit|write|refactor|migrate|rebuild|optimi[sz]e|install|test|patch|delete)\b/i.test(
       classify,
-    );
+    ) || uiChange(classify);
+  const changes = !textOnly && !inquiry && asksChange;
   const inspect =
     !textOnly &&
     /\b(repo|codebase|project|files?|function|bug|tests?|module|workspace|implementation)\b/i.test(
@@ -122,19 +189,35 @@ export function planChat(
     return i < 0 ? 9 : i;
   };
   const ranked = [...eligible].sort((a, b) => rank(a) - rank(b));
-  const lead = ranked.find(
-    (s) =>
-      (!options.model || options.model === s.id) &&
-      (!changes || s.role === "engineer") &&
-      (!inspect || s.harness !== "ollama"),
-  );
-  if (!lead)
+  const canLead = (s: Station) =>
+    (!options.model || options.model === s.id) &&
+    (!changes || s.role === "engineer") &&
+    (!inspect || s.harness !== "ollama");
+  // UI work goes to Claude Code on Opus — the same rule `chooseTeam` enforces,
+  // so a turn the routing model failed on lands where it would have. A seat
+  // the user picked (`options.model`) still wins: that is a choice made for
+  // this turn, and the rule is a default.
+  const ui = (changes || inspect || analysis) && isUiWork(classify);
+  const claude = ui
+    ? ranked.filter((s) => s.harness === "claude-code" && canLead(s))
+    : [];
+  const picked =
+    claude.find((s) => !s.model || s.model === UI_MODEL) ??
+    claude[0] ??
+    ranked.find(canLead);
+  if (!picked)
     throw new ChatError(
       409,
       changes || inspect
         ? "This task needs an available workspace agent. Choose or configure Claude Code or Codex."
         : "No eligible model is available. Check model setup, sign-in, and usage.",
     );
+  // A user-picked Codex seat on a UI turn is not a routing failure to report.
+  const routedUi =
+    ui && (!options.model || picked.harness === "claude-code")
+      ? uiLead(picked)
+      : null;
+  const lead = routedUi?.station ?? picked;
   const agents: ChatTurn["agents"] = [];
   if (options.team && (changes || analysis || inspect)) {
     const pool = eligible.filter(
@@ -171,18 +254,16 @@ export function planChat(
       });
   }
   agents.push({ assignment: "lead", station: lead });
-  return {
-    agents,
-    reason: options.model
-      ? "Selected model"
-      : changes
-        ? "Workspace edits"
-        : inspect
-          ? "Project inspection"
-          : analysis
-            ? "Analysis and planning"
-            : "Conversation",
-  };
+  const label = options.model
+    ? "Selected model"
+    : changes
+      ? "Workspace edits"
+      : inspect
+        ? "Project inspection"
+        : analysis
+          ? "Analysis and planning"
+          : "Conversation";
+  return { agents, reason: label + (routedUi?.note ?? "") };
 }
 
 export async function runMetadata(store: RunStore, id: string) {

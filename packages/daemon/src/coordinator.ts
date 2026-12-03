@@ -14,7 +14,7 @@ import {
   type Effort,
   type Station,
 } from "@cuesheet/core";
-import { ChatError } from "./chat.js";
+import { ChatError, isUiWork, UI_MODEL, uiChange, uiLead } from "./chat.js";
 import type { HarnessProber } from "./stations.js";
 
 export type ChatPlan = Pick<
@@ -334,7 +334,7 @@ export async function chooseTeam(
   }));
   const brief = [
     "Choose a lead and zero to two read-only assistants for this task. Select a single agent for simple work. All agents already receive conversation history and the shared project notes. An answer from the notes is a text-only task. Prefer a local model for text-only work. An edit requires a workspace writer, inspection requires a workspace reader. Assign helpers only for separate useful tasks.",
-    "Spend as little as the work allows. Where a roster entry lists models, pick one: haiku for lookups and simple reads, sonnet for most coding, opus only for hard reasoning, architecture or subtle bugs. Where it lists efforts, pick one: low for short answers and lookups, medium for ordinary edits, high for multi-file changes or debugging, xhigh or max only when the task is genuinely hard. Helpers stay cheap: a local model, or haiku/sonnet at low or medium effort.",
+    "Spend as little as the work allows. Where a roster entry lists models, pick one: haiku for lookups and simple reads, sonnet for most coding, opus for hard reasoning, architecture, subtle bugs, and any UI work (components, styling, screens): UI work is always led by a Claude Code seat on opus. Where it lists efforts, pick one: low for short answers and lookups, medium for ordinary edits, high for multi-file changes or debugging, xhigh or max only when the task is genuinely hard. Helpers stay cheap: a local model, or haiku/sonnet at low or medium effort.",
     "Return only JSON with kind (one of answer, inspect, edit), lead (integer roster ID), lead_model and lead_effort (from that entry's lists, omit when it has none), helpers (empty array or objects with integer id, a specific task, and optional model and effort), and reason (short explanation).",
     JSON.stringify(roster),
     "Shared project memory and conversation: " + context.slice(-8000),
@@ -394,13 +394,16 @@ export async function chooseTeam(
           command,
         ) || /^(?:explain|plan|how|review|describe|why)\b/i.test(command);
       const routed = plan.kind as "edit" | "inspect" | "answer";
+      // A request to build or change UI is an edit even when the router calls
+      // it an answer: "create a cool ui for X" is not a question, and as an
+      // answer it would stay on a local model that cannot touch the code.
+      const edits = (requestsEdit || uiChange(command)) && !readOnly;
       const upgraded =
-        !(requestsEdit && !readOnly) &&
+        !edits &&
         routed === "answer" &&
         readsWorkspace(command) &&
         eligible.some((s) => s.harness !== "ollama");
-      const asked =
-        requestsEdit && !readOnly ? "edit" : upgraded ? "inspect" : routed;
+      const asked = edits ? "edit" : upgraded ? "inspect" : routed;
       // With no workspace agent at all, a small local router's "inspect" — or an
       // "edit" the prompt never asked for — is usually a writing task it misread. Refusing it outright leaves a
       // local-only setup unable to answer anything; answering from the chat
@@ -423,10 +426,23 @@ export async function chooseTeam(
         (kind === "answer" ||
           (s.harness !== "ollama" &&
             (kind !== "edit" || s.role === "engineer")));
-      const lead =
+      const routerPick =
         eligible[plan.lead] && canLead(eligible[plan.lead]!)
           ? eligible[plan.lead]
           : eligible.find(canLead);
+      // UI work is led by Claude Code on Opus, whatever the router picked.
+      // Not for an "answer": a question about colours that needs no files is
+      // text, and putting it on the dearest tier buys nothing.
+      const ui = kind !== "answer" && isUiWork(command);
+      const claude = ui
+        ? eligible.filter((s) => s.harness === "claude-code" && canLead(s))
+        : [];
+      const opusReady = (s: Station) => !s.model || s.model === UI_MODEL;
+      // The router's own pick when it already is an Opus-capable Claude seat,
+      // so its model and effort choice still applies (`kept` below).
+      let lead = claude.find(opusReady) ?? claude[0] ?? routerPick;
+      if (routerPick && claude.includes(routerPick) && opusReady(routerPick))
+        lead = routerPick;
       if (!lead)
         throw new ChatError(
           409,
@@ -465,11 +481,18 @@ export async function chooseTeam(
       // the seat wrong. Untuned, a Claude seat runs its default tier — the
       // one-sentence file question that motivated `readsWorkspace` ran on
       // Opus. Mid tier, low effort: enough to read a few files properly.
-      const tunedLead = kept
+      const tuned = kept
         ? tuneSeat(lead, plan.lead_model, plan.lead_effort)
         : upgraded
           ? tuneSeat(lead, "sonnet", "low")
           : lead;
+      // After the tuning above, which would otherwise undo it: the router may
+      // have said sonnet, and the `upgraded` substitute is pinned to sonnet.
+      // `uiLead` reads the seat as configured, so a pin in `cuesheet.toml`
+      // still wins, and the effort the router chose is kept.
+      const routedUi = ui ? uiLead(lead) : null;
+      const uiModel = routedUi?.station.model;
+      const tunedLead = uiModel ? { ...tuned, model: uiModel } : tuned;
       agents.push({
         assignment: "lead",
         station:
@@ -485,6 +508,7 @@ export async function chooseTeam(
           (typeof plan.reason === "string"
             ? plan.reason.slice(0, 260)
             : "Assigned by " + coordinator.id) +
+          (routedUi?.note ?? "") +
           (blind
             ? " (No workspace agent is available, either none is connected or all are at their usage cap, so this was answered from the chat context without reading files.)"
             : ""),

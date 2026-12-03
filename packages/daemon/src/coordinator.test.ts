@@ -8,6 +8,7 @@ import {
   ROUTE_LATENCY_TTL_MS,
   routeKey,
 } from "./coordinator.js";
+import { isUiWork } from "./chat.js";
 import { gpuLayersFor, validTag } from "./local-models.js";
 const seats: Station[] = [
   {
@@ -312,6 +313,123 @@ describe("automatic task routing", () => {
         gpu,
       ),
     ).rejects.toThrow("workspace provider");
+  });
+});
+describe("UI work goes to Claude Opus", () => {
+  const claude: Station = {
+    id: "claude",
+    harness: "claude-code",
+    role: "engineer",
+    workspace: "studio",
+  };
+  const roster = [...seats, claude];
+  const route = (prompt: string, stations: Station[], answer: object) =>
+    chooseTeam(
+      prompt,
+      "",
+      stations,
+      async () => JSON.stringify(answer),
+      gpu,
+      false,
+      { latency: createRouteLatency() },
+    );
+  it("overrides a router that picked Codex or Sonnet for UI work", async () => {
+    const plan = await route("Restyle the settings modal", roster, {
+      kind: "edit",
+      lead: 1,
+      lead_effort: "high",
+      helpers: [],
+      reason: "Small edit",
+    });
+    expect(plan.agents.at(-1)?.station).toMatchObject({
+      harness: "claude-code",
+      model: "opus",
+      role: "engineer",
+    });
+    expect(plan.reason).toContain("Claude Opus");
+    const sonnet = await route("Make the sidebar responsive", roster, {
+      kind: "edit",
+      lead: 2,
+      lead_model: "sonnet",
+      lead_effort: "high",
+      helpers: [],
+    });
+    expect(sonnet.agents.at(-1)?.station).toMatchObject({
+      model: "opus",
+      effort: "high",
+    });
+  });
+  it("treats a request to build UI as an edit even when the router says answer", async () => {
+    const plan = await route(
+      "can you create a cool ui for the shared memory",
+      roster,
+      { kind: "answer", lead: 0, helpers: [] },
+    );
+    expect(plan.kind).toBe("edit");
+    expect(plan.agents.at(-1)?.station).toMatchObject({
+      harness: "claude-code",
+      model: "opus",
+      role: "engineer",
+    });
+  });
+  it("leaves non-UI work and plain answers where the router put them", async () => {
+    const plan = await route("Fix the failing test in queue.ts", roster, {
+      kind: "edit",
+      lead: 1,
+      helpers: [],
+    });
+    expect(plan.agents.at(-1)?.station.harness).toBe("codex");
+    const answer = await route(
+      "What colour should a primary button be?",
+      roster,
+      { kind: "answer", lead: 0, helpers: [] },
+    );
+    expect(answer.agents.at(-1)?.station.harness).toBe("ollama");
+  });
+  it("keeps a model pinned in config, and says so", async () => {
+    const plan = await route(
+      "Add a dark mode toggle to the toolbar",
+      [...seats, { ...claude, model: "sonnet" }],
+      { kind: "edit", lead: 1, helpers: [] },
+    );
+    expect(plan.agents.at(-1)?.station).toMatchObject({
+      harness: "claude-code",
+      model: "sonnet",
+    });
+    expect(plan.reason).toContain("pinned to sonnet");
+  });
+  it("routes normally, and says why, with no Claude Code seat", async () => {
+    const plan = await route("Build the login page", seats, {
+      kind: "edit",
+      lead: 1,
+      helpers: [],
+    });
+    expect(plan.agents.at(-1)?.station.harness).toBe("codex");
+    expect(plan.reason).toContain("no Claude Code seat");
+  });
+  it("recognises UI work without catching ordinary engineering", () => {
+    for (const yes of [
+      "can you create a cool ui for the shared memory",
+      "Fix the CSS in chat.css",
+      "Restyle the settings dialog",
+      "edit SharedMemory.tsx",
+      "make a React component for the inbox",
+      "the frontend looks broken on mobile",
+      "Add dark mode",
+      "redo the landing page",
+    ])
+      expect(isUiWork(yes), yes).toBe(true);
+    for (const no of [
+      "build the daemon",
+      "guide me through the queue",
+      "fix the type error in the Harness interface",
+      "design the database schema",
+      "the daemon should react to config changes",
+      "explain the directory layout",
+      "return a page of results from the API",
+      "Fix the failing test in queue.ts",
+    ])
+      expect(isUiWork(no), no).toBe(false);
   });
 });
 describe("device offload", () => {

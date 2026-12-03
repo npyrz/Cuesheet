@@ -7,6 +7,9 @@ import {
   devServerUrl,
   parseDaemonPort,
   staysInApp,
+  BROWSER_PARTITION,
+  isWebUrl,
+  webviewAllowed,
 } from "./launch.js";
 import {
   assetCandidates,
@@ -242,5 +245,30 @@ describe("grammarsDir", () => {
     });
     expect(dir).toBe("C:\\Program Files\\Cuesheet\\resources\\grammars");
     expect(dir).not.toContain("app.asar");
+  });
+});
+
+describe("browser panel webview guard", () => {
+  it("admits only the panel's partition and web pages", () => {
+    const partition = BROWSER_PARTITION;
+    expect(webviewAllowed({ partition, src: "https://www.google.com" })).toBe(
+      true,
+    );
+    expect(webviewAllowed({ partition, src: "http://localhost:5173/" })).toBe(
+      true,
+    );
+    expect(webviewAllowed({ partition })).toBe(true);
+    expect(webviewAllowed({ partition, src: "about:blank" })).toBe(true);
+    expect(webviewAllowed({ partition, src: "file:///C:/secrets" })).toBe(
+      false,
+    );
+    expect(webviewAllowed({ partition, src: "javascript:alert(1)" })).toBe(
+      false,
+    );
+    expect(webviewAllowed({ src: "https://www.google.com" })).toBe(false);
+    expect(
+      webviewAllowed({ partition: "persist:other", src: "https://x.test" }),
+    ).toBe(false);
+    expect(isWebUrl("chrome://settings")).toBe(false);
   });
 });

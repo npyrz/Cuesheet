@@ -118,3 +118,6 @@ export function step(h: History, by: -1 | 1): History {
   const index = h.index + by;
   return index < 0 || index >= h.entries.length ? h : { ...h, index };
 }
+
+/** Mirrors `BROWSER_PARTITION` in `desktop/src/launch.ts`, which refuses any other. */
+export const BROWSER_PARTITION = "persist:cuesheet-browser";

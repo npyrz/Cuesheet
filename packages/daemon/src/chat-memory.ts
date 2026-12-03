@@ -149,16 +149,26 @@ export function extractNotes(report: string): string | null {
   return body.length >= 40 ? body.slice(0, 16 * 1024) : null;
 }
 
-/** Writes first notes only when `CUESHEET.md` does not exist yet. */
+/**
+ * Writes first notes only when `CUESHEET.md` has nothing in it yet.
+ *
+ * "Nothing" includes an existing file that is empty or whitespace — the
+ * editor can save one, and `projectContext` already treats it as no memory,
+ * so every turn asked for first notes. This used to create the file with
+ * `wx`, which threw those notes away on `EEXIST` every single time. It now
+ * goes through `saveChatMemory` against the revision it just read, so a
+ * human save that lands in between wins and the seed is dropped instead.
+ */
 export async function seedChatMemory(root: string, notes: string) {
   const text =
     "# Project notes\n\n" +
     "<!-- Written by Cuesheet from the first agent turn. Edit freely. -->\n\n" +
     notes.trim() +
     "\n";
-  await writeFile(join(root, "CUESHEET.md"), text, { flag: "wx" }).catch(
-    (e: NodeJS.ErrnoException) => {
-      if (e.code !== "EEXIST") throw e;
-    },
-  );
+  // Unreadable (a directory, over the limit): not ours to replace.
+  const current = await readChatMemory(root).catch(() => null);
+  if (!current || current.text.trim()) return;
+  await saveChatMemory(root, text, current.revision).catch((e: unknown) => {
+    if (!(e instanceof ChatError && e.status === 409)) throw e;
+  });
 }

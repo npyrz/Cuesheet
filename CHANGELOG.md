@@ -12,7 +12,11 @@ arrived in that build. Published tags below identify actual installers.
 - Workspace redesign: a quiet graphite theme, a sidebar with New thread / Changes / threads / projects, a thread with message bubbles and a rounded composer, and optional side and bottom panels that remember their state and size.
 - Project terminal: a drawer (Ctrl+J) that runs commands in the project folder through new daemon routes (`/projects/:id/terminals`), streamed over a WebSocket. Every terminal route refuses a foreign `Origin` and a non-loopback `Host` (DNS rebinding). Commands run one process each through PowerShell or bash, so stop kills the whole tree; it is not a PTY.
 - Answers render Markdown tables and http(s) links.
-- Browser panel (Ctrl+Shift+B): a sandboxed preview frame with back/forward/reload and open-externally; local server URLs printed in the terminal become one-click links.
+- Browser panel (Ctrl+Shift+B): in the desktop app a real embedded browser (`<webview>`, own sandboxed partition, no preload, http(s) only, popups open in the panel), so sites that refuse framing such as Google load normally; elsewhere a sandboxed frame. Local server URLs printed in the terminal become one-click links.
+- Agent panel redesign: live mission telemetry (status, elapsed, agents online, operations, files, tokens), the route drawn as a circuit from router to helpers to lead, and per-agent consoles with activity sparklines, colour-coded output and an animated edge while working. All figures come from the agents' recorded events; reduced motion disables the animation.
+- Agent consoles show concise updates by default ("Searching for “opus”", "Edited chat.ts", "Running tests") instead of commands and their output; repeats fold into one line with a count, a failed command still says so, and a per-console **raw** toggle brings the full stream back. With two agents open, the consoles are meant to share the panel and scroll inside themselves, and minimized consoles collapse to their header instead of stretching into empty frames (not yet checked in the app).
+- UI work routes to Claude Opus: a turn about components, styling or screens is led by a Claude Code seat on Opus, in the routing model's plan and in the built-in fallback router alike. A model pinned in `cuesheet.toml` still wins, and the routing card says when Opus was not available.
+- Shared memory redesign: edit, preview and "what agents see" views, an outline, a byte-accurate 32 KiB meter, a side-by-side view when a save conflicts (your draft is kept), and a prompt before discarding unsaved edits. Projects with only `AGENTS.md`/`CLAUDE.md` adopt them explicitly instead of on the first save.
 
 - Pocket: opt-in QR phone pairing, 24-hour revocable device sessions, private Tailscale HTTPS setup, and a foreground phone view for pending permissions and Gate Holds with GO/NO. A separate restricted listener exposes redacted summaries; the Desk API refuses non-loopback binds. Physical phone/tailnet acceptance and background push delivery remain open.
 
@@ -41,6 +45,8 @@ arrived in that build. Published tags below identify actual installers.
 
 ### Fixed
 
+- A whitespace-only `CUESHEET.md` hid, in the editor, the imported context agents were actually receiving.
+- A blank `CUESHEET.md` made every turn ask for first project notes and then throw them away; they are now saved into it.
 - Chat routing remembers each coordinator's latency and tries a proven-slow one last (a CPU-bound 14B local router took 25 s a turn; Claude's smallest tier about 4 s). Each coordinator gets 30 s instead of 60, and a turn no router could plan now runs on the built-in router instead of failing with 503.
 - A question about a named file or "the files in this repo" is no longer routed to a text-only local model that cannot open it.
 - Claude-led answers no longer begin with "Started <model>."; the resolved model is shown in the agent output instead.

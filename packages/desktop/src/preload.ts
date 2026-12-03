@@ -23,6 +23,9 @@ contextBridge.exposeInMainWorld("cuesheet", {
   // `process.platform` from the shell, so `⌘` vs `Ctrl` is decided by the OS
   // rather than guessed from a deprecated `navigator.platform`.
   platform: process.platform,
+  // The main window allows the browser panel's <webview> (see main.ts); a
+  // plain browser or the phone has no such element and keeps the iframe.
+  embeddedBrowser: true,
   ...(daemonPort === undefined ? {} : { daemonPort }),
   chooseDirectory: (): Promise<string | null> =>
     ipcRenderer.invoke(CHOOSE_DIRECTORY_CHANNEL) as Promise<string | null>,

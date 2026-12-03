@@ -122,3 +122,39 @@ export function staysInApp(url: string, devServer: string | null): boolean {
     return false;
   }
 }
+
+/**
+ * The one partition the Desk's browser panel may use. Persistent, so a site
+ * you sign in to stays signed in, and separate from the Desk's own session,
+ * so nothing a page stores can reach the Desk or the daemon's cookies.
+ */
+export const BROWSER_PARTITION = "persist:cuesheet-browser";
+
+/**
+ * Whether the renderer may attach a `<webview>` with these parameters.
+ *
+ * The browser panel is the only legitimate `<webview>` in the app, so
+ * anything that does not look exactly like it is refused: a different
+ * partition (for example the Desk's own session) or a starting page that is
+ * not a web page. `about:blank` is allowed because a webview may be created
+ * before it has anywhere to go.
+ */
+export function webviewAllowed(params: {
+  src?: string;
+  partition?: string;
+}): boolean {
+  if (params.partition !== BROWSER_PARTITION) return false;
+  const src = params.src ?? "";
+  if (src === "" || src === "about:blank") return true;
+  return isWebUrl(src);
+}
+
+/** http(s), and nothing else, for anywhere the browser panel may go. */
+export function isWebUrl(url: string): boolean {
+  try {
+    const { protocol } = new URL(url);
+    return protocol === "http:" || protocol === "https:";
+  } catch {
+    return false;
+  }
+}

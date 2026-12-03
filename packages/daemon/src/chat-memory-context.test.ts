@@ -68,4 +68,21 @@ describe("project context for a project new to Cuesheet", () => {
     ).not.toContain("something else");
     expect(extractNotes("no section here")).toBe(null);
   });
+
+  it("seeds an existing but blank CUESHEET.md instead of dropping the notes", async () => {
+    // A blank file reads as "no memory", so every turn asked for first notes;
+    // creating with `wx` then threw each one away on EEXIST.
+    await writeFile(nodePath.join(root, "CUESHEET.md"), "  \r\n\n");
+    expect((await projectContext(root)).fresh).toBe(true);
+    await seedChatMemory(root, "- Build with npm run build, test with vitest");
+    const ctx = await projectContext(root);
+    expect(ctx.sources).toEqual(["CUESHEET.md"]);
+    expect(ctx.text).toContain("npm run build");
+  });
+
+  it("leaves an unreadable CUESHEET.md alone", async () => {
+    await mkdir(nodePath.join(root, "CUESHEET.md"));
+    await seedChatMemory(root, "- notes long enough to have been extracted");
+    expect((await projectContext(root)).sources).not.toContain("CUESHEET.md");
+  });
 });

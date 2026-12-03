@@ -2,6 +2,13 @@ import { memo, useEffect, useMemo, useState } from "react";
 import type { ChatTurn, Run, RunEvent, Station } from "@cuesheet/core";
 import { isTerminalStatus } from "@cuesheet/core/types";
 import {
+  agentLines,
+  agentState,
+  compact,
+  telemetry,
+  type AgentState,
+} from "../agents.js";
+import {
   elapsed,
   providerName,
   routeLines,
@@ -26,66 +33,105 @@ export function useTick(on: boolean, ms: number): number {
 
 // ── Agent output: what each agent ran. Not the user's own terminal pane. ────
 
-function finishLine(input: unknown): string {
-  const { status, error } = (input ?? {}) as {
-    status?: string;
-    error?: string;
-  };
-  return (status ?? "done") + (error ? ": " + error : "") + "\n";
-}
+const ROLE_GLYPH: Record<string, string> = {
+  lead: "◆",
+  planner: "◇",
+  scout: "◈",
+};
 
-function eventLine(e: RunEvent): string {
-  switch (e.t) {
-    case "text":
-      return e.chunk;
-    case "file":
-      return "\n" + e.op + " " + e.path + "\n";
-    case "tool": {
-      const input = e.input as Record<string, unknown> | undefined;
-      if (e.name === "shell" && input && "command" in input)
-        return "\n$ " + String(input.command) + "\n";
-      if (e.name === "shell.result" && input && "output" in input)
-        return String(input.output) + "\n";
-      if (e.name === "stderr" || e.name === "tool.result")
-        return "\n" + String(e.input) + "\n";
-      if (e.name === "agent.model")
-        return "  model " + String(input?.model ?? "unknown") + "\n";
-      if (e.name === "agent.started")
-        return "▶ " + String(input?.model ?? "agent") + " started\n";
-      if (e.name === "agent.finished") return "\n■ " + finishLine(e.input);
-      return (
-        "\n$ " + e.name + " " + JSON.stringify(e.input)?.slice(0, 1600) + "\n"
-      );
-    }
-    case "verdict":
-      return "\n" + e.verdict.decision + "\n";
-    default:
-      return "";
-  }
-}
-
-type AgentState = "queued" | "running" | "done" | "failed" | "stopped";
-function agentState(lines: RunEvent[], run: Run): AgentState {
-  const finished = lines.findLast(
-    (e) => e.t === "tool" && e.name === "agent.finished",
+/** A sparkline of how busy an agent has been over the last minute. */
+function Pulse({ values }: { values: number[] }) {
+  return (
+    <span className="agent-pulse" aria-hidden="true">
+      {values.map((v, i) => (
+        <i key={i} style={{ height: `${String(Math.max(8, v * 100))}%` }} />
+      ))}
+    </span>
   );
-  if (finished && finished.t === "tool") {
-    const status = (finished.input as { status?: string } | undefined)?.status;
-    return status === "failed" || status === "stopped" ? status : "done";
-  }
-  if (isTerminalStatus(run.status))
-    return run.status === "done"
-      ? "done"
-      : run.status === "failed"
-        ? "failed"
-        : "stopped";
-  return lines.length ? "running" : "queued";
 }
 
 /**
- * One window per agent, each with minimize, maximize and close. Window state
- * belongs to the run being shown: a new turn opens every window again,
- * because a closed window on the last turn says nothing about this one.
+ * The route as a circuit: the router that chose, the helpers it briefed, and
+ * the lead they report to. Each node lights with its agent's real state; the
+ * links flow while work is moving along them.
+ */
+function Topology({
+  run,
+  states,
+}: {
+  run: Run;
+  states: Record<string, AgentState>;
+}) {
+  const chat = run.chat!;
+  const helpers = chat.agents.filter((a) => a.assignment !== "lead");
+  const lead = chat.agents.find((a) => a.assignment === "lead");
+  const live = !isTerminalStatus(run.status);
+  const node = (
+    key: string,
+    role: string,
+    label: string,
+    state: AgentState | "router",
+  ) => (
+    <div className="ops-node" data-state={state} key={key}>
+      <span className="ops-hex" aria-hidden="true">
+        {ROLE_GLYPH[role] ?? "◎"}
+      </span>
+      <b>{role}</b>
+      <small title={label}>{label}</small>
+    </div>
+  );
+  const helpersBusy = helpers.some((h) => states[h.station.id] === "running");
+  return (
+    <div className="ops-graph" aria-label="Agent topology">
+      {node(
+        "router",
+        "router",
+        chat.coordinator ? seatLabel(chat.coordinator) : "built-in",
+        "router",
+      )}
+      <span
+        className="ops-link"
+        data-flow={(live && (helpersBusy || !helpers.length)) || undefined}
+      />
+      {helpers.length > 0 && (
+        <>
+          <div className="ops-column">
+            {helpers.map((h) =>
+              node(
+                h.station.id,
+                h.assignment,
+                seatLabel(h.station),
+                states[h.station.id] ?? "queued",
+              ),
+            )}
+          </div>
+          <span
+            className="ops-link"
+            data-flow={
+              (live && lead && states[lead.station.id] === "running") ||
+              undefined
+            }
+          />
+        </>
+      )}
+      {lead &&
+        node(
+          lead.station.id,
+          "lead",
+          seatLabel(lead.station),
+          states[lead.station.id] ?? "queued",
+        )}
+    </div>
+  );
+}
+
+/**
+ * The agent panel: a header of mission telemetry, the route as a circuit,
+ * and one console per agent with its own telemetry and controls.
+ *
+ * Window state (minimize, maximize, close) belongs to the run being shown:
+ * a new turn opens every console again, because a closed one on the last
+ * turn says nothing about this one.
  */
 export const AgentOutput = memo(function AgentOutput({
   run,
@@ -95,8 +141,14 @@ export const AgentOutput = memo(function AgentOutput({
   events: RunEvent[];
 }) {
   const [state, setState] = useState<Record<string, WindowState>>({});
+  // Per console, and outliving the run: someone who opened the raw stream to
+  // debug a harness wants it on the next turn too. Concise is the default.
+  const [raw, setRaw] = useState<Record<string, boolean>>({});
   const runId = run?.id;
   useEffect(() => setState({}), [runId]);
+  const live = !!run && !isTerminalStatus(run.status);
+  useTick(live, 1000);
+  const now = Date.now();
   const groups = useMemo(() => {
     const byAgent = new Map<string, RunEvent[]>();
     for (const e of events)
@@ -109,15 +161,24 @@ export const AgentOutput = memo(function AgentOutput({
   }, [events]);
   if (!run?.chat)
     return (
-      <div className="no-term">
-        <p>No agents running</p>
+      <div className="ops ops-idle">
+        <div className="ops-radar" aria-hidden="true">
+          <i />
+        </div>
+        <p>Standing by</p>
         <small>
-          Send a task and the coordinator opens a window here for each agent it
-          assigns: the lead, plus up to two helpers.
+          Send a task and the coordinator brings agents online here: the lead,
+          plus up to two helpers, each with a live console.
         </small>
       </div>
     );
   const agents = run.chat.agents;
+  const states: Record<string, AgentState> = {};
+  for (const a of agents)
+    states[a.station.id] = agentState(
+      groups.get(a.station.id) ?? emptyEvents,
+      run,
+    );
   const set = (id: string, s: WindowState) =>
     setState((old) => ({ ...old, [id]: s }));
   const closed = agents.filter((a) => state[a.station.id] === "closed");
@@ -125,12 +186,43 @@ export const AgentOutput = memo(function AgentOutput({
     agents.map((a) => ({ id: a.station.id, lead: a.assignment === "lead" })),
     state,
   );
+  const total = telemetry(events, now, live);
+  const online = Object.values(states).filter((s) => s === "running").length;
   return (
-    <div className="term-stack">
+    <div className="ops" data-live={live || undefined}>
+      <div className="ops-hud">
+        <div>
+          <small>mission</small>
+          <b data-status={run.status}>{run.status}</b>
+        </div>
+        <div>
+          <small>t+</small>
+          <b>{elapsed(total.ms)}</b>
+        </div>
+        <div>
+          <small>online</small>
+          <b>
+            {online}/{agents.length}
+          </b>
+        </div>
+        <div>
+          <small>ops</small>
+          <b>{compact(total.tools)}</b>
+        </div>
+        <div>
+          <small>files</small>
+          <b>{compact(total.files)}</b>
+        </div>
+        <div>
+          <small>tokens</small>
+          <b>{compact(total.tokens)}</b>
+        </div>
+      </div>
+      <Topology run={run} states={states} />
       {closed.length > 0 && (
         <div className="term-restore">
           <span>
-            {closed.length} closed:{" "}
+            {closed.length} offline:{" "}
             {closed.map((a) => (
               <button
                 key={a.station.id}
@@ -147,29 +239,56 @@ export const AgentOutput = memo(function AgentOutput({
         {agents
           .filter((a) => state[a.station.id] !== "closed")
           .map(({ station, assignment, task }) => {
-            const lines = groups.get(station.id) ?? emptyEvents;
-            const live = agentState(lines, run);
+            const stream = groups.get(station.id) ?? emptyEvents;
+            const status = states[station.id]!;
             const win = state[station.id] ?? "open";
             const anyMax = agents.some((a) => state[a.station.id] === "max");
             const folded = win === "min" || (anyMax && win !== "max");
+            const t = telemetry(stream, now, status === "running");
+            const showRaw = raw[assignment] ?? false;
+            const lines = agentLines(stream, 400, showRaw);
             return (
               <section
                 className="term"
-                data-state={live}
+                data-state={status}
                 data-window={folded ? "min" : win}
                 data-lead={assignment === "lead" || undefined}
                 key={run.id + station.id}
               >
                 <header
-                  onDoubleClick={() =>
-                    set(station.id, win === "max" ? "open" : "max")
-                  }
+                  onDoubleClick={(e) => {
+                    // Two quick clicks on a control are two clicks, not a
+                    // request to maximize. Otherwise a double click on
+                    // minimize also maximizes that console and folds the
+                    // others, which reads as the other agents going blank.
+                    if ((e.target as HTMLElement).closest("button")) return;
+                    set(station.id, win === "max" ? "open" : "max");
+                  }}
                 >
-                  <i className="signal" />
-                  <b>{assignment}</b>
+                  <span className="term-role">
+                    <span aria-hidden="true">
+                      {ROLE_GLYPH[assignment] ?? "◎"}
+                    </span>
+                    {assignment}
+                  </span>
                   <span className="term-model">{seatLabel(station)}</span>
-                  <span className="term-state">{live}</span>
+                  <span className="term-state">{status}</span>
                   <span className="term-controls">
+                    <button
+                      className="term-view"
+                      aria-pressed={showRaw}
+                      aria-label={"Raw output for " + assignment}
+                      title={
+                        showRaw
+                          ? "Showing commands and output. Click for updates."
+                          : "Showing updates. Click for commands and output."
+                      }
+                      onClick={() =>
+                        setRaw((old) => ({ ...old, [assignment]: !showRaw }))
+                      }
+                    >
+                      raw
+                    </button>
                     <button
                       aria-label={
                         (folded ? "Restore " : "Minimize ") + assignment
@@ -200,24 +319,71 @@ export const AgentOutput = memo(function AgentOutput({
                     </button>
                   </span>
                 </header>
-                {!folded && task && <p className="term-task"># {task}</p>}
                 {!folded && (
-                  <pre
+                  <div className="term-telemetry">
+                    <span>
+                      <small>t+</small>
+                      {elapsed(t.ms)}
+                    </span>
+                    <span>
+                      <small>ops</small>
+                      {compact(t.tools)}
+                    </span>
+                    <span>
+                      <small>files</small>
+                      {compact(t.files)}
+                    </span>
+                    <span>
+                      <small>tok</small>
+                      {compact(t.tokens)}
+                    </span>
+                    <Pulse values={t.activity} />
+                  </div>
+                )}
+                {!folded && task && <p className="term-task">{task}</p>}
+                {!folded && (
+                  <div
+                    className="term-out"
+                    data-view={showRaw ? "raw" : "updates"}
+                    role="log"
                     tabIndex={0}
                     aria-label={assignment + " output"}
+                    // Follows the newest line only while the reader is at the
+                    // bottom. Each console scrolls on its own now, and the
+                    // one-second tick re-renders it: snapping on every render
+                    // would pull someone reading back down once a second.
+                    onScroll={(e) => {
+                      const n = e.currentTarget;
+                      const atEnd =
+                        n.scrollHeight - n.scrollTop - n.clientHeight < 24;
+                      n.dataset["follow"] = atEnd ? "" : "off";
+                    }}
                     ref={(node) => {
-                      if (node && document.activeElement !== node)
+                      if (node && node.dataset["follow"] !== "off")
                         node.scrollTop = node.scrollHeight;
                     }}
                   >
-                    {lines.length
-                      ? lines.slice(-160).map(eventLine).join("").slice(-16000)
-                      : live !== "queued"
-                        ? "no recorded output"
-                        : assignment === "lead" && agents.length > 1
-                          ? "waiting for helpers to report…"
-                          : "queued…"}
-                  </pre>
+                    {lines.length ? (
+                      lines.map((l, i) => (
+                        <div key={i} data-kind={l.kind}>
+                          {l.text}
+                          {l.count !== undefined && (
+                            <span className="term-count">×{l.count}</span>
+                          )}
+                        </div>
+                      ))
+                    ) : (
+                      <div data-kind="meta">
+                        {status === "running"
+                          ? "working…"
+                          : status !== "queued"
+                            ? "no recorded output"
+                            : assignment === "lead" && agents.length > 1
+                              ? "awaiting helper reports…"
+                              : "queued for launch…"}
+                      </div>
+                    )}
+                  </div>
                 )}
               </section>
             );

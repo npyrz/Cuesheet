@@ -40,7 +40,9 @@ import {
   bridgeArguments,
   CHOOSE_DIRECTORY_CHANNEL,
   devServerUrl,
+  isWebUrl,
   staysInApp,
+  webviewAllowed,
 } from "./launch.js";
 import {
   parseActiveProject,
@@ -214,6 +216,9 @@ async function createWindow(port: number): Promise<void> {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      // For the browser panel only. Every attach is checked below, and the
+      // guest gets no preload, no Node and its own sandboxed partition.
+      webviewTag: true,
       additionalArguments: bridgeArguments(source.kind, port),
     },
   });
@@ -260,6 +265,28 @@ async function createWindow(port: number): Promise<void> {
     `file://` and the dev server's own origin are the app loading itself, so
     they pass. Everything else leaves.
   */
+  /*
+    The browser panel. It used to be an <iframe>, which every site that sends
+    `X-Frame-Options` (Google, GitHub, most sign-in pages) refuses to render
+    in. A <webview> is a top-level page in its own process, so those sites
+    load as they would in a browser. It is also a way for the renderer to
+    open arbitrary content with arbitrary options, so the options are not
+    the renderer's to choose: they are forced here, and an attach that does
+    not look exactly like the panel's is refused.
+  */
+  window.webContents.on("will-attach-webview", (event, prefs, params) => {
+    if (!webviewAllowed(params)) {
+      event.preventDefault();
+      return;
+    }
+    delete prefs.preload;
+    prefs.nodeIntegration = false;
+    prefs.nodeIntegrationInSubFrames = false;
+    prefs.contextIsolation = true;
+    prefs.sandbox = true;
+    prefs.webSecurity = true;
+  });
+
   window.webContents.on("will-navigate", (event, url) => {
     if (staysInApp(url, source.kind === "dev-server" ? source.url : null))
       return;
@@ -652,6 +679,20 @@ if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.on("second-instance", showWindow);
+
+  // Inside the browser panel: links that open a new window load in the panel
+  // instead (a second Electron window would have no address bar), and the
+  // page can only ever be a web page.
+  app.on("web-contents-created", (_event, contents) => {
+    if (contents.getType() !== "webview") return;
+    contents.setWindowOpenHandler(({ url }) => {
+      if (isWebUrl(url)) void contents.loadURL(url);
+      return { action: "deny" };
+    });
+    contents.on("will-navigate", (event, url) => {
+      if (!isWebUrl(url)) event.preventDefault();
+    });
+  });
 
   app.on("window-all-closed", () => {
     // Three platforms, one rule: the app outlives its window when there is
