@@ -240,8 +240,8 @@ export function SharedMemory({
                 <span>{loadError}</span>
                 {/^CUESHEET\.md (exceeds|must)/.test(loadError) && (
                   <span>
-                    Agents are not reading it while it is in this state. Fix
-                    the file in your editor, then reopen this panel.
+                    Agents are not reading it while it is in this state. Fix the
+                    file in your editor, then reopen this panel.
                   </span>
                 )}
               </div>

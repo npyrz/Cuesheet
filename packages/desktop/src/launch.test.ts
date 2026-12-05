@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import path from "node:path";
+import { macToolPath } from "./tool-path.js";
 import {
   DEFAULT_DEV_SERVER,
   bridgeArguments,
@@ -17,6 +18,26 @@ import {
   trayIconName,
   uiIndexCandidates,
 } from "./resources.js";
+
+describe("macOS tool discovery", () => {
+  it("adds common CLI installs to a Finder PATH and keeps shell choices first", () => {
+    const home = "/Users/Mac User";
+    const path = "/custom/bin:/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin";
+    const result = macToolPath(path, home, "arm64");
+    expect(result.split(":")).toEqual([
+      ...path.split(":"),
+      home + "/.local/bin",
+      "/opt/homebrew/bin",
+    ]);
+    expect(macToolPath(result, home, "arm64")).toBe(result);
+  });
+
+  it("retains the system tools on an Intel Mac with no inherited PATH", () => {
+    expect(macToolPath(undefined, "/Users/A", "x64")).toBe(
+      "/usr/bin:/bin:/usr/sbin:/sbin:/Users/A/.local/bin:/usr/local/bin",
+    );
+  });
+});
 
 describe("daemon port hand-off", () => {
   it("round-trips the bound port through argv", () => {

@@ -431,9 +431,9 @@ describe("usage()", () => {
     // so a harness that has not run has genuinely nothing to report. The
     // daemon turns this into an explicit `unknown` row.
     // `usageFile: null` so this never reads the developer's real relay file.
-    expect(
-      await createClaudeCodeHarness({ usageFile: null }).usage(),
-    ).toEqual([]);
+    expect(await createClaudeCodeHarness({ usageFile: null }).usage()).toEqual(
+      [],
+    );
   });
 
   it("reads what the status-line relay measured", async () => {

@@ -12,15 +12,7 @@ import { isTerminalStatus } from "@cuesheet/core/types";
 export type AgentState = "queued" | "running" | "done" | "failed" | "stopped";
 
 export type LineKind =
-  | "out"
-  | "cmd"
-  | "file"
-  | "tool"
-  | "step"
-  | "meta"
-  | "err"
-  | "done"
-  | "fail";
+  "out" | "cmd" | "file" | "tool" | "step" | "meta" | "err" | "done" | "fail";
 
 export interface AgentLine {
   kind: LineKind;

@@ -44,7 +44,7 @@ export function claudeConfiguredModel(
 export function codexConfiguredModel(toml: string): string | undefined {
   let doc: Record<string, unknown> | null;
   try {
-    doc = record(parseToml(toml.replace(/^﻿/, "")));
+    doc = record(parseToml(toml.replace(/^\uFEFF/, "")));
   } catch {
     return undefined;
   }
@@ -66,7 +66,7 @@ export async function readClaudeDefaultModel(
   let settings: unknown = null;
   try {
     settings = JSON.parse(
-      (await readFile(file, "utf8")).replace(/^﻿/, ""),
+      (await readFile(file, "utf8")).replace(/^\uFEFF/, ""),
     ) as unknown;
   } catch {
     // Missing or hand-broken settings: the environment may still answer.

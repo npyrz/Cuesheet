@@ -58,6 +58,7 @@ import {
   uiIndexCandidates,
 } from "./resources.js";
 import { summarise } from "./summary.js";
+import { macToolPath } from "./tool-path.js";
 
 /**
  * The app's identity, and it must equal `appId` in `electron-builder.yml`.
@@ -483,6 +484,13 @@ function notify(
 async function boot(): Promise<void> {
   try {
     await app.whenReady();
+    if (process.platform === "darwin") {
+      process.env["PATH"] = macToolPath(
+        process.env["PATH"],
+        app.getPath("home"),
+        process.arch,
+      );
+    }
     if (app.isPackaged && CUESHEET_UPDATES_ENABLED) {
       updates = createDesktopUpdates(autoUpdater, {
         version: app.getVersion(),

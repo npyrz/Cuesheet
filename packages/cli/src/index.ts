@@ -90,9 +90,7 @@ export async function runCli(
       } catch {
         // Unwritable home directory or a rename race with another session.
       }
-      write(
-        describeClaudeUsage(await readClaudeUsage(file, Date.now(), true)),
-      );
+      write(describeClaudeUsage(await readClaudeUsage(file, Date.now(), true)));
       return 0;
     }
     const parsed = parse(rest);

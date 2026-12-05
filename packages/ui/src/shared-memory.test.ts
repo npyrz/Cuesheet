@@ -70,8 +70,6 @@ describe("shared memory editor", () => {
 
   it("tells a moved file from a save that was only locked", () => {
     expect(classifyConflict("a", { text: "", revision: "a" })).toBe("busy");
-    expect(classifyConflict("a", { text: "x", revision: "b" })).toBe(
-      "changed",
-    );
+    expect(classifyConflict("a", { text: "x", revision: "b" })).toBe("changed");
   });
 });

@@ -1,5 +1,13 @@
 # Cuesheet — Foundation Build Plan
 
+## macOS beta verification · 2026-12-05
+
+Starting from beta `6b6001f`, the desktop shell now adds common user and Homebrew tool directories before starting its embedded daemon. The POSIX project terminal handles shell-escaped directory names, preserves the exit status of a failed `cd`, and keeps the new directory when command output ends without a newline.
+
+- On macOS 27.0.1 (Apple Silicon), the unsigned arm64 app opened a temporary project with a Finder-style system PATH. The terminal opened with ⌘J, ran in the project directory and found Claude Code, Codex and Ollama. ⇧⌘B opened the embedded browser and loaded a loopback preview.
+- The packaged chat completed a text turn through a local Ollama server using the installed `qwen3:8b` model. The answer appeared in the Desk and the daemon returned a completed run with its text events. A separate `gemma3:4b` attempt failed in Ollama while loading its vision projector, and the daemon recorded the failure.
+- Build, typecheck, lint, format and tests passed in CI order on Node 25.2.1. Across 94 test files, 1,261 tests passed and 9 skipped. Intel hardware, signed installation and live Codex/Claude editing, review and cancellation on Mac remain open.
+
 ## Windows chat harness · 2026-11-30
 
 Desktop and ordinary CLI prompts now use project chats and automatic model routing. The dashboard, command palette, demo setup and Pocket listener have been retired. The Windows runtime routes new tasks through a model coordinator. The CLI can inspect existing configurations and read historical run records. The phase notes below record earlier releases. Pocket and phone delivery are outside the current product scope.

@@ -351,7 +351,9 @@ export function createTerminalManager(
       const started = Date.now();
       emit(session, { type: "start", command: line, cwd: session.info.cwd });
 
-      const cd = parseCd(line);
+      // PowerShell benefits from avoiding a new process for a directory
+      // change. On POSIX let the shell interpret quoting, escapes and globs.
+      const cd = process.platform === "win32" ? parseCd(line) : undefined;
       if (cd !== undefined) {
         await changeDir(session, cd);
         session.abort = null;
@@ -398,9 +400,19 @@ export function createTerminalManager(
         captureStdout: false,
         captureStderr: false,
         onStdout: (text) => {
-          if (text.startsWith(CWD_MARKER)) {
+          // printf (or a build tool) can leave its last line unterminated.
+          // In that case the wrapper's record shares a line with user output.
+          const marker = text.indexOf(CWD_MARKER);
+          if (marker !== -1) {
             session.info.cwd =
-              text.slice(CWD_MARKER.length) || session.info.cwd;
+              text.slice(marker + CWD_MARKER.length) || session.info.cwd;
+            if (marker > 0) {
+              emit(session, {
+                type: "output",
+                stream: "stdout",
+                text: text.slice(0, marker),
+              });
+            }
             return;
           }
           emit(session, { type: "output", stream: "stdout", text });

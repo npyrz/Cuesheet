@@ -106,9 +106,12 @@ describe("terminal manager (real shell)", () => {
     expect(manager.get("p1", term.id)?.running).toBe(null);
   }, 30_000);
 
-  it("keeps the directory a cd moved to, both fast-path and via the shell", async () => {
+  it("keeps the directory after a standalone or compound cd", async () => {
     const term = await manager.create("p1", root);
     await manager.exec("p1", term.id, "cd sub");
+    await waitFor(
+      () => manager.get("p1", term.id)?.running === null || undefined,
+    );
     expect(manager.get("p1", term.id)?.cwd).toBe(nodePath.join(root, "sub"));
     const seen: TerminalEvent[] = [];
     manager.attach("p1", term.id, (e) => seen.push(e));
@@ -122,6 +125,32 @@ describe("terminal manager (real shell)", () => {
     await waitFor(() => seen.find((e) => e.type === "exit"));
     expect(await realpath(manager.get("p1", term.id)!.cwd)).toBe(root);
   }, 30_000);
+
+  it.skipIf(process.platform === "win32")(
+    "honors POSIX path escapes, partial output and failed cd status",
+    async () => {
+      await mkdir(nodePath.join(root, "two words"));
+      const term = await manager.create("p1", root);
+      const seen: TerminalEvent[] = [];
+      manager.attach("p1", term.id, (event) => seen.push(event));
+      await manager.exec("p1", term.id, "cd two\\ words");
+      await waitFor(() => seen.find((e) => e.type === "exit"));
+      expect(manager.get("p1", term.id)?.cwd).toBe(
+        nodePath.join(root, "two words"),
+      );
+      seen.length = 0;
+      await manager.exec("p1", term.id, "cd .. && printf done");
+      await waitFor(() => seen.find((e) => e.type === "exit"));
+      expect(seen.filter((e) => e.type === "output")).toMatchObject([
+        { text: "done" },
+      ]);
+      expect(manager.get("p1", term.id)?.cwd).toBe(root);
+      seen.length = 0;
+      await manager.exec("p1", term.id, "cd missing");
+      const exit = await waitFor(() => seen.find((e) => e.type === "exit"));
+      expect(exit).toMatchObject({ code: 1, cwd: root });
+    },
+  );
 
   it("keeps non-ASCII output intact and a clean command quiet on stderr", async () => {
     const term = await manager.create("p1", root);

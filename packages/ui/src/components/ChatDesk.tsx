@@ -136,10 +136,7 @@ export function ChatDesk({ desk, project, onSettings, onMemory }: Props) {
   // A prop rather than module state so a late `/stations` answer re-renders
   // the labels that read it.
   const harnesses = desk.state.stations?.harnesses;
-  const defaults = useMemo(
-    () => defaultModelsOf(harnesses ?? []),
-    [harnesses],
-  );
+  const defaults = useMemo(() => defaultModelsOf(harnesses ?? []), [harnesses]);
   // One send only: full access switches itself off after the turn it was
   // granted for, so it can never become the quiet default.
   const [fullAccess, setFullAccess] = useState(false);
