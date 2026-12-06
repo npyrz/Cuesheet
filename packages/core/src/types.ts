@@ -343,6 +343,8 @@ export interface ChatTurn {
 }
 
 export interface PatchReview {
+  /** Independent verdict, including when a failed check holds the candidate. */
+  reviewerDecision?: VerdictDecision;
   destination?: { ref: string | null; head: string | null };
   candidate?: { before: string; tree: string; sha256: string };
   decision: VerdictDecision;
@@ -474,6 +476,7 @@ export type RunEvent =
       stationId: string;
       verdict: Verdict;
     }
+  | { t: "patch-review"; at: string; runId: RunId; review: PatchReview }
   | { t: "done"; at: string; runId: RunId; result: RunResultSummary }
   | { t: "error"; at: string; runId: RunId; message: string };
 
@@ -489,6 +492,7 @@ export const RUN_EVENT_TYPES = [
   "denial",
   "cost",
   "verdict",
+  "patch-review",
   "done",
   "error",
 ] as const satisfies readonly RunEventType[];

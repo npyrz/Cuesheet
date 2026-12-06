@@ -89,6 +89,12 @@ const sample: RunEvent[] = [
     },
   },
   {
+    t: "patch-review",
+    at: "2026-09-09T12:00:06.750Z",
+    runId: "r1",
+    review: { decision: "abstain", reviewerDecision: "pass" },
+  },
+  {
     t: "done",
     at: "2026-09-09T12:00:07.000Z",
     runId: "r1",
@@ -137,6 +143,8 @@ describe("RunEvent", () => {
           return String(event.tokensIn);
         case "verdict":
           return event.verdict.decision;
+        case "patch-review":
+          return event.review.decision;
         case "done":
           return event.result.status;
         case "error":

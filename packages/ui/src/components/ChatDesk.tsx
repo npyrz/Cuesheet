@@ -729,12 +729,21 @@ export function ChatDesk({ desk, project, onSettings, onMemory }: Props) {
                           {(r.error || r.result?.error) && (
                             <p role="alert">{r.error ?? r.result?.error}</p>
                           )}
-                          {r.result?.review && (
+                          {(r.result?.review ||
+                            (r.chat?.review &&
+                              !isTerminalStatus(r.status))) && (
                             <ReviewEvidence
                               key={r.id}
                               project={project.id}
                               run={r}
                               active={r.id === last?.id}
+                              progress={
+                                !r.result?.review
+                                  ? state.events[r.id]?.findLast(
+                                      (e) => e.t === "patch-review",
+                                    )?.review
+                                  : undefined
+                              }
                             />
                           )}
                           <TurnMeta run={r} onChanges={() => setView("git")} />

@@ -295,6 +295,7 @@ function foldEvent(state: DeskState, event: RunEvent): DeskState {
 
     case "text":
     case "tool":
+    case "patch-review":
     case "file":
       return next;
 

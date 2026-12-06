@@ -776,6 +776,13 @@ export function createHarnessExecutor(
           runId: ctx.run.id,
           signal: ctx.signal,
           maxBytes: maxBriefBytes,
+          onProgress: (review) =>
+            ctx.emit({
+              t: "patch-review",
+              review,
+              at: new Date().toISOString(),
+              runId: ctx.run.id,
+            }),
           onLine: (line) =>
             ctx.emit({
               t: "text",

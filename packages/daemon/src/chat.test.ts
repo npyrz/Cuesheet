@@ -279,18 +279,31 @@ describe("project chat", () => {
         await spawnRun("git", ["ls-files", "--stage"], { cwd: root })
       ).stdout;
       await writeFile(join(root, "prior.txt"), "already dirty");
+      const releaseFile = join(home, "release-check");
       await writeFile(
         join(root, "test.cjs"),
-        'if(require("node:fs").readFileSync("edit.txt","utf8")!=="candidate") process.exit(1);',
+        'if(require("node:fs").readFileSync("edit.txt","utf8")!=="candidate") process.exit(1);' +
+          `const fs=require("node:fs"), gate=${JSON.stringify(releaseFile)};
+        if(!fs.existsSync(gate)){
+          const watcher=fs.watch(require("node:path").dirname(gate),()=>{if(fs.existsSync(gate)) watcher.close()});
+          if(fs.existsSync(gate)) watcher.close();
+        }
+        console.log("check ready");`,
       );
       await writeFile(
         join(root, "cuesheet.toml"),
         "[hook.verify]\ncommand=" +
           JSON.stringify([process.execPath, "test.cjs"]) +
+          "\n[hook.reject]\ncommand=" +
+          JSON.stringify([process.execPath, "-e", "process.exit(3)"]) +
           "\n",
       );
       const calls: RunContext[] = [];
       let decision = "pass";
+      let releaseReviewer!: () => void;
+      const reviewerGate = new Promise<void>((resolve) => {
+        releaseReviewer = resolve;
+      });
       const provider = (id: string): Harness => ({
         ...createMockHarness(),
         id,
@@ -305,7 +318,10 @@ describe("project chat", () => {
               "# edit.txt is part of the candidate\n",
             );
             await writeFile(join(ctx.workspace.path, "edit.txt"), "candidate");
-          } else ctx.emit({ t: "text", chunk: "VERDICT: " + decision });
+          } else {
+            await reviewerGate;
+            ctx.emit({ t: "text", chunk: "VERDICT: " + decision });
+          }
           return { status: "done" };
         },
       });
@@ -347,6 +363,48 @@ describe("project chat", () => {
           harness: "claude-code",
           role: "reviewer",
         });
+        const progress = () =>
+          d
+            .defaultProject!.bus.buffered(id)
+            .filter((e) => e.t === "patch-review");
+        await vi.waitFor(
+          () => {
+            expect(calls).toHaveLength(2);
+            expect(
+              d
+                .defaultProject!.bus.buffered(id)
+                .some((e) => e.t === "text" && e.chunk.includes("check ready")),
+            ).toBe(true);
+          },
+          { timeout: 3500 },
+        );
+        // Hold both consumers until they have actually started, then release
+        // them in opposite orders to exercise both intermediate wire states.
+        const reviewFirst = storeBackend === "files";
+        if (reviewFirst) releaseReviewer();
+        else await writeFile(releaseFile, "go");
+        await vi.waitFor(() =>
+          expect(progress().at(-1)?.review).toMatchObject(
+            reviewFirst
+              ? { reviewerDecision: "pass" }
+              : { check: { outcome: "ok" } },
+          ),
+        );
+        const partial = progress().at(-1)!.review;
+        expect(
+          reviewFirst ? partial.check : partial.reviewerDecision,
+        ).toBeUndefined();
+        expect(
+          (
+            await d.app.inject({
+              method: "POST",
+              url: base + "/runs/" + id + "/apply",
+              payload: { sha256: partial.candidate!.sha256 },
+            })
+          ).statusCode,
+        ).toBe(409);
+        releaseReviewer();
+        await writeFile(releaseFile, "go");
         await d.defaultProject!.queue.idle();
         const endpoint = base + "/runs/" + id;
         const run = (await d.app.inject(endpoint)).json().run as Run;
@@ -447,12 +505,21 @@ describe("project chat", () => {
         expect(await readFile(join(root, "edit.txt"), "utf8")).toBe(
           "after apply",
         );
-        decision = "fail";
-        const rejected = (await post({})).json<Run>();
+        decision = reviewFirst ? "fail" : "pass";
+        const rejected = (
+          await post({ reviewCheck: reviewFirst ? "verify" : "reject" })
+        ).json<Run>();
         await d.defaultProject!.queue.idle();
         const rejectedPath = base + "/runs/" + rejected.id;
         const held = (await d.app.inject(rejectedPath)).json().run as Run;
         expect(held.status).toBe("held");
+        expect(held.result?.review).toMatchObject({
+          reviewerDecision: decision,
+          check: { outcome: reviewFirst ? "ok" : "failed" },
+        });
+        expect(held.error).toMatch(
+          reviewFirst ? /reviewer requested changes/ : /reject/,
+        );
         expect(
           (
             await d.app.inject({
@@ -466,6 +533,8 @@ describe("project chat", () => {
           "after apply",
         );
       } finally {
+        releaseReviewer();
+        await writeFile(releaseFile, "go");
         await d.close();
         await rm(home, { recursive: true, force: true });
       }

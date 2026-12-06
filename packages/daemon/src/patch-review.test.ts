@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { access, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { expect, it, vi } from "vitest";
@@ -66,8 +66,14 @@ it("checks the frozen tree after a live edit and withholds a pass when evidence 
           ...options,
           request: { reviewer, check: check(script) },
         }),
-      ).toMatchObject({ decision: "abstain", check: { outcome: "failed" } });
+      ).toMatchObject({
+        decision: "abstain",
+        reviewerDecision: "pass",
+        check: { outcome: "failed" },
+      });
     }
+    expect(review).toHaveBeenCalledTimes(2);
+    review.mockClear();
     expect(
       await reviewPatch({
         ...options,
@@ -91,6 +97,45 @@ it("checks the frozen tree after a live edit and withholds a pass when evidence 
     expect(
       (await reviewPatch({ ...options, request: { reviewer } })).decision,
     ).toBe("abstain");
+
+    const stop = new AbortController();
+    let checkDir = "";
+    let reviewerDir = "";
+    const stopping = reviewPatch({
+      ...options,
+      signal: stop.signal,
+      request: {
+        reviewer,
+        check: check("console.log(process.cwd()); setInterval(()=>{},1000)"),
+      },
+      onLine: (line) => {
+        checkDir = line;
+      },
+      review: async (station) => {
+        reviewerDir = station.workspace!;
+        await new Promise<void>((resolve) =>
+          stop.signal.addEventListener("abort", () => resolve(), {
+            once: true,
+          }),
+        );
+        return "VERDICT: pass";
+      },
+    });
+    try {
+      await vi.waitFor(
+        () => {
+          expect(checkDir).toBeTruthy();
+          expect(reviewerDir).toBeTruthy();
+        },
+        { timeout: 3000 },
+      );
+    } finally {
+      stop.abort();
+      await stopping;
+    }
+    expect((await stopping).decision).toBe("abstain");
+    await expect(access(checkDir)).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(access(reviewerDir)).rejects.toMatchObject({ code: "ENOENT" });
   } finally {
     await rm(cwd, { recursive: true, force: true });
   }

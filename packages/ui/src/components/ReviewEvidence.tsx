@@ -1,17 +1,21 @@
 import { useEffect, useState } from "react";
-import type { Run } from "@cuesheet/core";
+import type { PatchReview, Run } from "@cuesheet/core";
 import { request } from "../api/client.js";
 
 export function ReviewEvidence({
   project,
   run,
   active,
+  progress,
 }: {
   project: string;
   run: Run;
   active: boolean;
+  progress?: PatchReview | undefined;
 }) {
-  const review = run.result?.review;
+  const final = run.result?.review;
+  const review = final ?? progress;
+  const live = !final && !!progress;
   const url = `/projects/${encodeURIComponent(project)}/runs/${encodeURIComponent(run.id)}/review`;
   const [freshness, setFreshness] = useState<"current" | "stale" | "unknown">(
     "unknown",
@@ -24,11 +28,11 @@ export function ReviewEvidence({
   const manual = run.chat?.review?.delivery === "manual";
   const sha = review?.candidate?.sha256;
   useEffect(() => {
-    if (!sha || (!active && revision === 0)) {
+    if (live || !sha || (!active && revision === 0)) {
       setFreshness("unknown");
       return;
     }
-    let live = true;
+    let mounted = true;
     let pending = false;
     const verify = async () => {
       if (pending || document.hidden) return;
@@ -38,12 +42,12 @@ export function ReviewEvidence({
           freshness: typeof freshness;
           application?: Run["application"];
         }>(url);
-        if (live) {
+        if (mounted) {
           setFreshness(result.freshness);
           setApplication(result.application);
         }
       } catch {
-        if (live) setFreshness("unknown");
+        if (mounted) setFreshness("unknown");
       } finally {
         pending = false;
       }
@@ -54,11 +58,11 @@ export function ReviewEvidence({
       : undefined;
     window.addEventListener("focus", verify);
     return () => {
-      live = false;
+      mounted = false;
       clearInterval(timer);
       window.removeEventListener("focus", verify);
     };
-  }, [url, sha, active, revision]);
+  }, [url, sha, live, active, revision]);
   if (!review) return null;
   const reviewer = run.chat?.review?.reviewer;
   const check = run.chat?.review?.check;
@@ -66,21 +70,27 @@ export function ReviewEvidence({
     <section className="patch-review" aria-label="Patch review">
       <strong>
         Patch review ·{" "}
-        {review.decision === "pass"
-          ? "Passed"
-          : review.decision === "fail"
-            ? "Changes requested"
-            : "Incomplete"}
+        {live
+          ? "Verification in progress"
+          : review.decision === "pass"
+            ? "Passed"
+            : review.decision === "fail"
+              ? "Changes requested"
+              : review.check && review.check.outcome !== "ok"
+                ? "Check failed"
+                : "Incomplete"}
       </strong>
       {reviewer && (
         <p>
           Reviewer · {reviewer.id}
           {reviewer.model && " · " + reviewer.model}
+          {(live || review.reviewerDecision) &&
+            " · " + (review.reviewerDecision ?? "running")}
         </p>
       )}
       <p>
         {check
-          ? `Check · ${check.name} · ${review.check?.outcome ?? "not run"}`
+          ? `Check · ${check.name} · ${review.check?.outcome ?? (live ? "running" : "not run")}`
           : "No check requested"}
       </p>
       {review.findings?.map((f, i) => (
@@ -88,7 +98,13 @@ export function ReviewEvidence({
           {f.severity} · {f.summary}
         </p>
       ))}
-      {sha && (
+      {live && review.reason && <p role="status">{review.reason}</p>}
+      {live && sha && (
+        <p>
+          Candidate <code title={sha}>{sha.slice(0, 12)}</code>
+        </p>
+      )}
+      {!live && sha && (
         <>
           <p>
             Candidate <code title={sha}>{sha.slice(0, 12)}</code> ·{" "}
@@ -131,7 +147,8 @@ export function ReviewEvidence({
           {manual &&
             application !== "applied" &&
             run.status === "done" &&
-            review.decision === "pass" && (
+            review.decision === "pass" &&
+            (!check || review.check?.outcome === "ok") && (
               <>
                 <p>Awaiting Apply</p>
                 {patch !== undefined && (

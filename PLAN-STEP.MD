@@ -1,5 +1,13 @@
 # Cuesheet — Foundation Build Plan
 
+## Parallel candidate check and review · 2026-12-06
+
+After validating the writer's candidate, the daemon starts the selected hook and independent review concurrently. The hook gets the materialized checkout and the reviewer gets the immutable patch in a separate directory. Each completion publishes evidence with the same patch digest to the Desk and event log. The final record preserves the reviewer verdict even when a failed or tree-changing check holds the turn. Apply still requires a completed, passing run and the matching candidate hash.
+
+Integration fixtures for the file and SQLite stores hold both stages open, release them in opposite orders, and verify that Apply refuses the partially verified candidate. They also cover a failed check paired with a passing review and a reviewer requesting changes after a passing check.
+
+In the unsigned Apple Silicon Desk, run `20261206T193004525Z-0000` showed Claude's passing verdict while the selected check was deliberately held open after a Codex edit. Run `20261206T193024603Z-0001` showed the check passing while Codex reviewed a Claude edit. Apply returned HTTP 409 during both partial states. After both stages passed, the Desk applied the previewed patch and the fixture test passed against the destination.
+
 ## Auto team startup · 2026-12-06
 
 Auto team now shares a deadline across coordinator context, GPU hints, and model attempts. A routing timeout uses the built-in fallback for sandboxed turns. Full-access turns retain their refusal path. An opening greeting or a single eligible seat can bypass the model router. The default coordinator and scout budgets are 10 seconds and 5 seconds. Availability checks and project queue wait can add time before the lead starts.
