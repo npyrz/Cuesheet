@@ -559,6 +559,21 @@ export function TurnMeta({
         {running ? "working " : "ran "}
         {elapsed(ms)}
       </span>
+      {run.chat?.routingMs !== undefined && (
+        <span title="Time spent selecting the team">
+          routing {run.chat.routingMs} ms
+        </span>
+      )}
+      {run.result?.leadStartMs !== undefined && (
+        <span title="From sending the turn to starting the lead, including queue wait">
+          lead started in {run.result.leadStartMs} ms
+        </span>
+      )}
+      {run.result?.skippedHelpers?.map((h) => (
+        <span key={h.stationId}>
+          {h.stationId} skipped · {h.reason}
+        </span>
+      ))}
       {diff && diff.filesChanged > 0 && (
         <button
           className="diff-chip"

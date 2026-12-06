@@ -1,5 +1,13 @@
 # Cuesheet — Foundation Build Plan
 
+## Auto team startup · 2026-12-06
+
+Auto team now shares a deadline across coordinator context, GPU hints, and model attempts. A routing timeout uses the built-in fallback for sandboxed turns. Full-access turns retain their refusal path. An opening greeting or a single eligible seat can bypass the model router. The default coordinator and scout budgets are 10 seconds and 5 seconds. Availability checks and project queue wait can add time before the lead starts.
+
+Parallel helpers use child cancellation signals. A capped or timed-out delegate leaves a reason in the run and the Desk, and a capped lead still refuses to start. Only completed handoffs reach the lead. A regression fixture stalls the router, caps the planner after selection and stalls a scout that ignores cancellation. It verifies that the selected lead runs, the scout's reported spend is preserved, and late output cannot change the finished record.
+
+On the unsigned Apple Silicon Desk, run `20261206T192042519Z-0000` used 300 ms for model routing and 450 ms for optional helpers. Fixture launchers stalled the coordinator and planner. The recorded team-selection time was 519 ms including provider readiness, and the real Codex lead started 1,024 ms after submission. The Desk displayed that measurement and the skipped planner's reason. The lead fixed the fixture and its independent Node check passed.
+
 ## Isolated reviewed edits and manual Apply · 2026-12-06
 
 Review required starts the writer in a disposable repository seeded from the destination's Git-visible contents. The writer, approved check, and independent reviewer finish before the user can apply anything. The Desk previews the archived patch and sends its SHA-256 to the same Apply route as the CLI. The daemon rechecks the branch, HEAD and working tree, applies through a temporary Git index, and records a receipt. Older runs keep their original review and rewind semantics.

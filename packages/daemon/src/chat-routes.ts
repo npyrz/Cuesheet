@@ -1,7 +1,13 @@
+import { untilAborted } from "./deadline.js";
 import { withGitWrite } from "./git-routes.js";
 import { patchDigest } from "./patch-review.js";
 import { candidateFreshness, applyCandidate } from "./candidate-workspace.js";
-import { chooseTeam, type AskModel, type ChatPlan } from "./coordinator.js";
+import {
+  ROUTE_TIMEOUT_MS,
+  chooseTeam,
+  type AskModel,
+  type ChatPlan,
+} from "./coordinator.js";
 import { renderProjection } from "./projections.js";
 import type { Fact, Station } from "@cuesheet/core";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -204,6 +210,7 @@ export function registerChatRoutes(
   app.post("/projects/:id/chat-turns", async (req, reply) => {
     const rt = await runtimeFor(req, reply);
     if (!rt) return reply;
+    const submittedAt = new Date().toISOString();
     const body = (req.body ?? {}) as Record<string, unknown>;
     const { parent, model, team, gpuLayers, attachments, access } = body;
     const { review, reviewCheck } = body;
@@ -285,6 +292,7 @@ export function registerChatRoutes(
         parent,
         prompt,
         async (identity, context) => {
+          const routingStarted = Date.now();
           const [seats, windows] = await Promise.all([models(rt), usage.get()]);
           const capped = cappedHarnesses(windows.harnesses, limits);
           const layerCache = new Map<string, Promise<number | undefined>>();
@@ -299,6 +307,14 @@ export function registerChatRoutes(
             layerCache.set(key, result);
             return result;
           }
+          const eligible = seats.filter((s) => !capped.includes(s.harness));
+          const oneLead =
+            team !== false &&
+            !model &&
+            !review &&
+            !full &&
+            !files.length &&
+            eligible.length === 1;
           const keywordPlan = (): ChatPlan =>
             planChat(prompt, seats, {
               team: review ? false : (team ?? true),
@@ -312,21 +328,44 @@ export function registerChatRoutes(
           let plan: ChatPlan;
           // A selected lead or a one-agent turn is decidable locally. Consulting
           // another provider here would already have sent it the user's task.
-          if (review || !ask || team === false || model !== undefined)
+          const greeting =
+            !parent &&
+            !files.length &&
+            !full &&
+            /^(?:hi|hey|hello|thanks|thank you)[.!?]*$/i.test(prompt);
+          const automatic = !review && team !== false && model === undefined;
+          const deadline = AbortSignal.timeout(
+            limits.routing_timeout_ms ?? ROUTE_TIMEOUT_MS,
+          );
+          if (
+            review ||
+            !ask ||
+            team === false ||
+            model !== undefined ||
+            greeting ||
+            oneLead
+          ) {
             plan = keywordPlan();
-          else {
-            const coordinatorContext = await Promise.all([
-              projectContext(rt.project.root).then((n) =>
-                n.text.slice(0, 3000),
-              ),
-              projectFacts(rt.project.id).then((f) =>
-                renderProjection(f).slice(0, 2000),
-              ),
-              parent
-                ? chatHistory(rt.store, parent).then((h) => h.slice(-3000))
-                : Promise.resolve(""),
-            ]);
+            if (oneLead)
+              plan = {
+                ...plan,
+                agents: plan.agents.filter((a) => a.assignment === "lead"),
+              };
+          } else {
             try {
+              const coordinatorContext = await untilAborted(deadline, () =>
+                Promise.all([
+                  projectContext(rt.project.root).then((n) =>
+                    n.text.slice(0, 3000),
+                  ),
+                  projectFacts(rt.project.id).then((f) =>
+                    renderProjection(f).slice(0, 2000),
+                  ),
+                  parent
+                    ? chatHistory(rt.store, parent).then((h) => h.slice(-3000))
+                    : Promise.resolve(""),
+                ]),
+              );
               plan = await chooseTeam(
                 // Names and types only, so an image question is not routed to
                 // a seat that cannot look at one. Not given to `planChat`,
@@ -338,10 +377,11 @@ export function registerChatRoutes(
                       "]"
                     : ""),
                 coordinatorContext.filter(Boolean).join("\n\n"),
-                seats.filter((s) => !capped.includes(s.harness)),
+                eligible,
                 ask,
                 gpu,
                 full,
+                { signal: deadline },
               );
             } catch (error) {
               // 503 is "no router answered", not "this cannot be done": every
@@ -352,7 +392,16 @@ export function registerChatRoutes(
               // and so does a full-access turn: its guarantee of a lead that
               // can act is `chooseTeam`'s, and the keyword router does not
               // make it.
-              if (!(error instanceof ChatError) || error.status !== 503 || full)
+              if (full && deadline.aborted)
+                throw new ChatError(
+                  503,
+                  "The routing deadline expired before a full-access lead was selected.",
+                );
+              if (
+                full ||
+                (!deadline.aborted &&
+                  (!(error instanceof ChatError) || error.status !== 503))
+              )
                 throw error;
               const fallback = keywordPlan();
               plan = {
@@ -368,7 +417,13 @@ export function registerChatRoutes(
             ...plan.agents.map((a) => a.station),
             ...(plan.coordinator ? [plan.coordinator] : []),
           ]) {
-            const n = await gpu(s);
+            // Layer discovery is an optional hint. A stuck probe used during
+            // routing must not hold the fallback lead behind the same promise.
+            const n = automatic
+              ? await untilAborted(deadline, () => gpu(s)).catch(
+                  () => undefined,
+                )
+              : await gpu(s);
             if (n !== undefined && s.model) modelLayers[s.model] = n;
           }
           const writer = plan.agents.at(-1)?.station;
@@ -393,6 +448,8 @@ export function registerChatRoutes(
             chat: {
               ...identity,
               ...plan,
+              submittedAt,
+              routingMs: Date.now() - routingStarted,
               ...(review && {
                 review: {
                   delivery: "manual" as const,

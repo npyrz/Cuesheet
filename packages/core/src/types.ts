@@ -312,6 +312,8 @@ export interface ChatAttachment {
 }
 
 export interface ChatTurn {
+  submittedAt?: string;
+  routingMs?: number;
   id: string;
   title: string;
   parent?: RunId;
@@ -350,6 +352,9 @@ export interface PatchReview {
 }
 
 export interface RunResultSummary {
+  /** From submission through dispatch of the lead, including queue wait. */
+  leadStartMs?: number;
+  skippedHelpers?: { stationId: string; reason: string }[];
   review?: PatchReview;
   /** Bounded lead reply for conversation replay without loading terminal logs. */
   answer?: string;

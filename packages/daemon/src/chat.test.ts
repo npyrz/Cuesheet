@@ -128,7 +128,7 @@ describe("project chat", () => {
     });
     const d = await startDaemon({
       ...harnessRuntime({
-        registry: createHarnessRegistry(["codex"].map(provider)),
+        registry: createHarnessRegistry(["codex", "claude-code"].map(provider)),
       }),
       // Every coordinator answers with something that is not a route.
       askModel: async () => "I would rather not.",
@@ -158,6 +158,111 @@ describe("project chat", () => {
       expect(full.statusCode).toBe(503);
     } finally {
       await d.close();
+    }
+  });
+  it("starts the fallback lead with a newly capped planner and an unresponsive scout", async () => {
+    const home = await mkdtemp(join(tmpdir(), "cuesheet-auto-start-"));
+    const root = join(home, "project");
+    await mkdir(root);
+    await writeFile(
+      join(root, "cuesheet.toml"),
+      "[limits]\nrouting_timeout_ms=40\nscout_timeout_ms=50\n",
+    );
+    const calls: RunContext[] = [];
+    let release!: () => void;
+    const waiting = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let lateDone!: () => void;
+    const late = new Promise<void>((resolve) => {
+      lateDone = resolve;
+    });
+    const provider = (id: string): Harness => ({
+      ...createMockHarness(),
+      id,
+      vendor: id,
+      probe: async () => ({
+        installed: true,
+        authed: true,
+        ...(id === "ollama" && { models: ["tiny"] }),
+      }),
+      usage: async () => [],
+      run: async (ctx) => {
+        calls.push(ctx);
+        if (ctx.stationId.startsWith("scout/")) {
+          ctx.emit({ t: "cost", tokensIn: 2, tokensOut: 1 });
+          await waiting;
+          ctx.emit({ t: "text", chunk: "late scout findings" });
+          lateDone();
+        } else ctx.emit({ t: "text", chunk: "lead report" });
+        return { status: "done" };
+      },
+    });
+    const runtime = harnessRuntime({
+      registry: createHarnessRegistry(
+        ["ollama", "codex", "claude-code"].map(provider),
+      ),
+    });
+    const routed: AbortSignal[] = [];
+    const d = await startDaemon({
+      ...runtime,
+      executorFactory: (opts) =>
+        runtime.executorFactory({ ...opts, capped: async () => ["ollama"] }),
+      askModel: async (_s, _p, _j, signal) => {
+        routed.push(signal!);
+        return new Promise<string>(() => {});
+      },
+      env: { homedir: home, platform: process.platform },
+      cwd: root,
+      port: 0,
+      writeLockFile: false,
+    });
+    try {
+      const rt = d.defaultProject!;
+      const res = await d.app.inject({
+        method: "POST",
+        url: "/projects/" + rt.project.id + "/chat-turns",
+        payload: { prompt: "Refactor the project", gpuLayers: 1 },
+      });
+      expect(res.statusCode).toBe(202);
+      const turn = res.json<Run>();
+      await rt.queue.idle();
+      const saved = await rt.store.get(turn.id);
+      expect(routed).toHaveLength(1);
+      expect(routed[0]?.aborted).toBe(true);
+      expect(calls.map((c) => c.stationId)).toEqual([
+        expect.stringMatching(/^scout\//),
+        "codex",
+      ]);
+      expect(calls[0]?.signal.aborted).toBe(true);
+      expect(saved?.run).toMatchObject({
+        status: "done",
+        result: {
+          answer: "lead report",
+          skippedHelpers: [
+            {
+              stationId: expect.stringMatching(/^planner\//),
+              reason: expect.stringMatching(/cap/),
+            },
+            {
+              stationId: expect.stringMatching(/^scout\//),
+              reason: expect.stringMatching(/deadline/),
+            },
+          ],
+        },
+      });
+      expect(saved?.run.result?.stations?.[0]?.cost.tokensIn).toBe(2);
+      expect(turn.chat?.routingMs).toBeGreaterThanOrEqual(0);
+      expect(saved?.run.result?.leadStartMs).toBeGreaterThanOrEqual(
+        turn.chat!.routingMs!,
+      );
+      release();
+      await late;
+      expect((await rt.store.get(turn.id))?.events).toEqual(saved?.events);
+    } finally {
+      release();
+      await d.close();
+      await rm(home, { recursive: true, force: true });
     }
   });
   it.each(["files", "sqlite"] as const)(
@@ -471,6 +576,8 @@ describe("project chat", () => {
         expect(res.json().error).toMatch(reason);
       }
       expect(called).toHaveLength(callsBeforeRefusals);
+      expect((await post({ prompt: "Hello!" })).statusCode).toBe(202);
+      await d.defaultProject!.queue.idle();
       expect(askModel).not.toHaveBeenCalled();
       expect((await post({ prompt: "Say hello", model: " " })).statusCode).toBe(
         400,

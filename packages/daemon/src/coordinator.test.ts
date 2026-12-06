@@ -216,26 +216,27 @@ describe("automatic task routing", () => {
     expect(asked).toEqual(["ollama", "codex"]);
     expect(plan.coordinator?.harness).toBe("codex");
   });
-  it("gives up on a coordinator that hangs and records it as slow", async () => {
+  it("shares the deadline across attempts even if an adapter ignores cancellation", async () => {
     const latency = createRouteLatency();
-    const plan = await chooseTeam(
-      "Explain recursion",
-      "",
-      seats,
-      (s, _brief, _json, signal) =>
-        s.harness === "ollama"
-          ? new Promise<string>((_resolve, reject) =>
-              signal?.addEventListener("abort", () =>
-                reject(new Error("timed out")),
-              ),
-            )
-          : Promise.resolve('{"kind":"answer","lead":0,"helpers":[]}'),
-      gpu,
-      false,
-      { latency, timeoutMs: 50 },
-    );
-    expect(plan.coordinator?.harness).toBe("codex");
-    expect(latency.get("ollama/qwen3:1.7b")).toBeGreaterThanOrEqual(40);
+    const signals: AbortSignal[] = [];
+    await expect(
+      chooseTeam(
+        "Explain recursion",
+        "",
+        seats,
+        async (station, _brief, _json, signal) => {
+          signals.push(signal!);
+          if (station.harness === "ollama") throw Error("offline");
+          return new Promise<string>(() => {});
+        },
+        gpu,
+        false,
+        { latency, timeoutMs: 50 },
+      ),
+    ).rejects.toMatchObject({ status: 503 });
+    expect(signals).toHaveLength(2);
+    expect(signals[0]).toBe(signals[1]);
+    expect(signals[1]?.aborted).toBe(true);
   });
   it("orders by measured speed without demoting the unmeasured", () => {
     const latency = createRouteLatency();

@@ -180,6 +180,8 @@ export const HookSchema = z
  */
 export const LimitsSchema = z
   .object({
+    routing_timeout_ms: z.number().int().min(1).max(120000).optional(),
+    scout_timeout_ms: z.number().int().min(1).max(120000).optional(),
     /** Fraction of a window at which the strip goes amber. */
     warn_at: z.number().min(0).max(1).default(0.85),
     /** Fraction at which a run is refused rather than started. */

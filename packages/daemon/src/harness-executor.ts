@@ -73,6 +73,7 @@ import { renderProjection } from "./projections.js";
 import { modelCaller } from "./coordinator.js";
 import { extractNotes, projectContext, seedChatMemory } from "./chat-memory.js";
 import { withCandidateWorkspace } from "./candidate-workspace.js";
+import { untilAborted } from "./deadline.js";
 import { reviewPatch } from "./patch-review.js";
 import { runHook } from "./hooks.js";
 
@@ -153,6 +154,8 @@ export function createHarnessExecutor(
       .filter(Boolean)
       .join("\n\n");
     let handoff = "";
+    let leadStartMs: number | undefined;
+    const skippedHelpers: NonNullable<RunResultSummary["skippedHelpers"]> = [];
     let answer = "";
     // Asked once, before the first step. A cap that arrives mid-run routes the
     // next run rather than this one — re-polling between every cue would spawn
@@ -220,66 +223,119 @@ export function createHarnessExecutor(
     let thrown: unknown = null;
     try {
       if (chat) {
-        const cappedAgent = chat.agents.find((a) =>
-          capped.includes(a.station.harness),
-        );
-        if (cappedAgent)
+        if (lead && capped.includes(lead.station.harness))
           throw new HarnessRunError(
-            `The ${cappedAgent.assignment} "${cappedAgent.station.id}" reached its provider usage cap before this turn started.`,
+            `The lead "${lead.station.id}" reached its provider usage cap before this turn started.`,
           );
         const helpers = chat.agents.filter((a) => a.assignment !== "lead");
-        // Only read-only delegates overlap. The lead owns the writing turn after both handoffs settle.
-        const reports = await Promise.all(
-          helpers.map(async ({ assignment, station, task: assignedTask }) => {
-            const harness = options.registry.get(station.harness);
-            const task =
-              assignment === "scout"
-                ? "Inspect the workspace. Identify relevant files, existing behavior, and checks for the lead."
-                : "Suggest a concise implementation or analysis plan for the lead. Call out assumptions.";
-            try {
-              if (!harness) throw new Error("Provider unavailable.");
-              const brief = [
-                conversation,
-                assignedTask ?? task,
-                await attachmentBrief(chat.attachments, station),
-                "User request:\n" + ctx.run.prompt,
-              ]
-                .filter(Boolean)
-                .join("\n\n");
-              if (utf8Bytes(brief) > maxBriefBytes)
-                throw new Error("Delegate brief exceeded the project budget.");
-              const began = Date.now();
-              const out = await runStation(ctx, harness, station, env, brief);
-              addCost(cost, out.result.cost);
-              stationCosts.push({
-                stationId: station.id,
-                harness: harness.id,
-                vendor: harness.vendor,
-                cost: out.result.cost ?? { ...ZERO_COST },
-                durationMs: Date.now() - began,
-              });
-              return (
-                station.id +
-                " (" +
-                out.status +
-                "): " +
-                (out.result.error ?? out.transcript).slice(-4000)
-              );
-            } catch (err) {
-              const reason = err instanceof Error ? err.message : String(err);
-              ctx.emit({
-                t: "text",
-                at: new Date().toISOString(),
-                runId: ctx.run.id,
-                stationId: station.id,
-                chunk: "Delegate failed: " + reason,
-              });
-              return station.id + " failed: " + reason;
-            }
-          }),
-        );
-        if (reports.length)
-          handoff = "# Subagent findings\n" + reports.join("\n\n");
+        if (helpers.length) {
+          const budget = loaded.config.limits.scout_timeout_ms ?? 5000;
+          const deadline = AbortSignal.timeout(budget);
+          const reports = await Promise.all(
+            helpers.map(async (helper) => {
+              const { station } = helper;
+              const harness = options.registry.get(station.harness);
+              const skip = (reason: string) => {
+                skippedHelpers.push({ stationId: station.id, reason });
+                ctx.emit({
+                  t: "tool",
+                  at: new Date().toISOString(),
+                  runId: ctx.run.id,
+                  stationId: station.id,
+                  name: "agent.finished",
+                  input: { status: "skipped", error: reason },
+                });
+                return "";
+              };
+              if (capped.includes(station.harness))
+                return skip("Provider usage cap reached.");
+              if (!harness) return skip("Provider unavailable.");
+              const inputNeeded = new AbortController();
+              const signal = AbortSignal.any([
+                ctx.signal,
+                deadline,
+                inputNeeded.signal,
+              ]);
+              const streamed: Cost = { ...ZERO_COST };
+              let spent = streamed;
+              let began: number | undefined;
+              let accepting = true;
+              const helperContext: ExecutionContext = {
+                ...ctx,
+                signal,
+                emit(event) {
+                  if (!accepting || signal.aborted) return;
+                  if (event.t === "cost") addCost(streamed, event);
+                  ctx.emit(event);
+                },
+                async ask() {
+                  inputNeeded.abort(
+                    new Error("Optional helper requested operator input."),
+                  );
+                  return "no";
+                },
+              };
+              try {
+                const out = await untilAborted(signal, async () => {
+                  const task =
+                    helper.assignment === "scout"
+                      ? "Inspect the workspace. Identify relevant files, existing behavior, and checks for the lead."
+                      : "Suggest a concise implementation or analysis plan for the lead. Call out assumptions.";
+                  const brief = [
+                    conversation,
+                    helper.task ?? task,
+                    await attachmentBrief(chat.attachments, station),
+                    "User request:\n" + ctx.run.prompt,
+                  ]
+                    .filter(Boolean)
+                    .join("\n\n");
+                  signal.throwIfAborted();
+                  if (utf8Bytes(brief) > maxBriefBytes)
+                    throw Error("Delegate brief exceeded the project budget.");
+                  began = Date.now();
+                  return runStation(
+                    helperContext,
+                    harness,
+                    station,
+                    env,
+                    brief,
+                  );
+                });
+                spent = out.result.cost ?? streamed;
+                if (out.status !== "done")
+                  return skip(
+                    out.result.error ??
+                      `Helper ended with status ${out.status}.`,
+                  );
+                return station.id + " (done): " + out.transcript.slice(-4000);
+              } catch (e) {
+                if (ctx.signal.aborted) return "";
+                return skip(
+                  deadline.aborted
+                    ? `Scout deadline reached (${budget} ms).`
+                    : e instanceof Error
+                      ? e.message
+                      : String(e),
+                );
+              } finally {
+                accepting = false;
+                if (began !== undefined) {
+                  addCost(cost, spent);
+                  stationCosts.push({
+                    stationId: station.id,
+                    harness: harness.id,
+                    vendor: harness.vendor,
+                    cost: spent,
+                    durationMs: Date.now() - began,
+                  });
+                }
+              }
+            }),
+          );
+          const completed = reports.filter(Boolean);
+          if (completed.length)
+            handoff = "# Subagent findings\n" + completed.join("\n\n");
+        }
       }
       for (const [index, step] of steps.entries()) {
         if (ctx.signal.aborted) {
@@ -565,6 +621,8 @@ export function createHarnessExecutor(
         }
 
         const stepStarted = Date.now();
+        if (chat?.submittedAt)
+          leadStartMs = Math.max(0, stepStarted - Date.parse(chat.submittedAt));
         const outcome = await runStation(ctx, harness, station, env, brief);
         if (chat) {
           answer = outcome.transcript.slice(-24000);
@@ -788,6 +846,8 @@ export function createHarnessExecutor(
       cost,
       durationMs: Date.now() - started,
       ...(chat && { answer }),
+      ...(leadStartMs !== undefined && { leadStartMs }),
+      ...(skippedHelpers.length && { skippedHelpers }),
       ...(review && { review }),
       ...(stationCosts.length > 0 && { stations: stationCosts }),
       ...(diff && diff.stat.filesChanged > 0 && { diff: diff.stat }),

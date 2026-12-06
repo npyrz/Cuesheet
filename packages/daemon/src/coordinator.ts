@@ -1,3 +1,4 @@
+import { untilAborted } from "./deadline.js";
 import { mkdtemp, rmdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -149,6 +150,7 @@ export function modelCaller(probe: HarnessProber): AskModel {
       );
     }
     const bin = (await probe(station.harness)).binPath;
+    deadline.throwIfAborted();
     if (!bin) throw Error("Coordinator executable unavailable.");
     const dir = await mkdtemp(join(tmpdir(), "cuesheet-router-"));
     try {
@@ -180,6 +182,7 @@ export function modelCaller(probe: HarnessProber): AskModel {
       if (station.harness === "claude-code") args.push("--effort", "low");
       else args.push("-c", "model_reasoning_effort=low");
       if (station.harness === "codex") args.push("-");
+      deadline.throwIfAborted();
       const result = await run(bin, args, {
         cwd: dir,
         stdin: brief,
@@ -211,8 +214,8 @@ export interface RouteLatency {
 
 /** Above this a coordinator counts as slow and yields its turn. */
 export const SLOW_ROUTE_MS = 8_000;
-/** One coordinator's budget. A route is a few hundred tokens of JSON. */
-export const ROUTE_TIMEOUT_MS = 30_000;
+/** Shared by every coordinator attempted for this turn. */
+export const ROUTE_TIMEOUT_MS = 10_000;
 
 /**
  * How long a measurement counts. A demoted coordinator is only tried when the
@@ -274,10 +277,16 @@ export async function chooseTeam(
    * repo), so the lead must be a CLI that can act, whatever the router says.
    */
   needsTools = false,
-  options: { latency?: RouteLatency; timeoutMs?: number } = {},
+  options: {
+    latency?: RouteLatency;
+    timeoutMs?: number;
+    signal?: AbortSignal;
+  } = {},
 ): Promise<ChatPlan> {
   const latency = options.latency ?? sharedLatency;
-  const timeoutMs = options.timeoutMs ?? ROUTE_TIMEOUT_MS;
+  const signal =
+    options.signal ??
+    AbortSignal.timeout(options.timeoutMs ?? ROUTE_TIMEOUT_MS);
   if (!eligible.length)
     throw new ChatError(
       409,
@@ -316,19 +325,18 @@ export async function chooseTeam(
   ].join("\n");
   const attempted = new Set<string>();
   for (const coordinator of choices) {
+    if (signal.aborted) break;
     if (attempted.has(coordinator.harness)) continue;
     attempted.add(coordinator.harness);
     const started = Date.now();
     try {
       let raw: string;
       try {
-        raw = await ask(
-          coordinator,
-          brief,
-          true,
-          AbortSignal.timeout(timeoutMs),
-          await gpu(coordinator),
-        );
+        raw = await untilAborted(signal, async () => {
+          const layers = await gpu(coordinator);
+          signal.throwIfAborted();
+          return ask(coordinator, brief, true, signal, layers);
+        });
       } finally {
         // Recorded whether it answered, failed or timed out: a coordinator
         // that hangs is the slowest kind, not an unmeasured one.

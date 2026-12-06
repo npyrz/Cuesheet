@@ -9,7 +9,8 @@
 import type { Run, RunEvent } from "@cuesheet/core";
 import { isTerminalStatus } from "@cuesheet/core/types";
 
-export type AgentState = "queued" | "running" | "done" | "failed" | "stopped";
+export type AgentState =
+  "queued" | "running" | "done" | "failed" | "stopped" | "skipped";
 
 export type LineKind =
   "out" | "cmd" | "file" | "tool" | "step" | "meta" | "err" | "done" | "fail";
@@ -454,7 +455,9 @@ export function agentState(events: readonly RunEvent[], run: Run): AgentState {
   );
   if (finished && finished.t === "tool") {
     const status = (finished.input as { status?: string } | undefined)?.status;
-    return status === "failed" || status === "stopped" ? status : "done";
+    return status === "failed" || status === "stopped" || status === "skipped"
+      ? status
+      : "done";
   }
   if (isTerminalStatus(run.status))
     return run.status === "done"
