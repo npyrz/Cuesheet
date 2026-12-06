@@ -140,12 +140,15 @@ export function registerChatRoutes(
     // readable instead of empty.
     const standIn = ids.length ? "Please look at the attached file(s)." : "";
     const prompt = typed === null ? "" : typed || standIn;
+    if (model !== undefined && (typeof model !== "string" || !model.trim()))
+      return reply.code(400).send({
+        error: "Select a nonempty model ID from this project’s chat models.",
+      });
     if (
       !validIds ||
       !prompt ||
       (access !== undefined && access !== "full") ||
       (parent !== undefined && !isRunId(parent)) ||
-      (model !== undefined && typeof model !== "string") ||
       (team !== undefined && typeof team !== "boolean") ||
       (gpuLayers !== undefined &&
         (typeof gpuLayers !== "number" ||
@@ -188,29 +191,32 @@ export function registerChatRoutes(
             layerCache.set(key, result);
             return result;
           }
-          const coordinatorContext = ask
-            ? await Promise.all([
-                projectContext(rt.project.root).then((n) =>
-                  n.text.slice(0, 3000),
-                ),
-                projectFacts(rt.project.id).then((f) =>
-                  renderProjection(f).slice(0, 2000),
-                ),
-                parent
-                  ? chatHistory(rt.store, parent).then((h) => h.slice(-3000))
-                  : Promise.resolve(""),
-              ])
-            : [];
           const keywordPlan = (): ChatPlan =>
             planChat(prompt, seats, {
               team: team ?? true,
               capped,
+              fullAccess: full,
+              hasImages: files.some((f) => f.type.startsWith("image/")),
               ...(model && { model }),
               ...(context && { context }),
             });
           let plan: ChatPlan;
-          if (!ask) plan = keywordPlan();
+          // A selected lead or a one-agent turn is decidable locally. Consulting
+          // another provider here would already have sent it the user's task.
+          if (!ask || team === false || model !== undefined)
+            plan = keywordPlan();
           else {
+            const coordinatorContext = await Promise.all([
+              projectContext(rt.project.root).then((n) =>
+                n.text.slice(0, 3000),
+              ),
+              projectFacts(rt.project.id).then((f) =>
+                renderProjection(f).slice(0, 2000),
+              ),
+              parent
+                ? chatHistory(rt.store, parent).then((h) => h.slice(-3000))
+                : Promise.resolve(""),
+            ]);
             try {
               plan = await chooseTeam(
                 // Names and types only, so an image question is not routed to

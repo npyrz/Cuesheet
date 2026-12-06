@@ -4,11 +4,10 @@ import {
   chooseTeam,
   createRouteLatency,
   orderByLatency,
-  readsWorkspace,
   ROUTE_LATENCY_TTL_MS,
   routeKey,
 } from "./coordinator.js";
-import { isUiWork } from "./chat.js";
+import { isUiWork, readsWorkspace } from "./chat.js";
 import { gpuLayersFor, validTag } from "./local-models.js";
 const seats: Station[] = [
   {

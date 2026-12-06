@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import {
   createHarnessRegistry,
   createMockHarness,
@@ -159,6 +159,122 @@ describe("project chat", () => {
       await d.close();
     }
   });
+  it("honors Solo and explicit leads before contacting a model router", async () => {
+    const home = await mkdtemp(join(tmpdir(), "cuesheet-chat-selection-"));
+    const root = join(home, "repo");
+    await mkdir(root);
+    await writeFile(
+      join(root, "cuesheet.toml"),
+      [
+        "[[station]]",
+        'id="writer"',
+        'harness="codex"',
+        'role="engineer"',
+        'model="fixture-model"',
+      ].join("\n"),
+    );
+    const called: RunContext[] = [];
+    const provider = (id: string): Harness => ({
+      ...createMockHarness(),
+      id,
+      vendor: id,
+      probe: async () => ({
+        installed: true,
+        authed: true,
+        ...(id === "ollama" && { models: ["local"] }),
+      }),
+      usage: async () =>
+        id === "claude-code"
+          ? [{ state: "measured", used: 1, window: "session" }]
+          : [],
+      run: async (ctx) => {
+        called.push(ctx);
+        return { status: "done" };
+      },
+    });
+    const askModel = vi.fn(async () =>
+      JSON.stringify({ kind: "answer", lead: 0, helpers: [] }),
+    );
+    const d = await startDaemon({
+      ...harnessRuntime({
+        registry: createHarnessRegistry(
+          ["codex", "ollama", "claude-code"].map(provider),
+        ),
+      }),
+      askModel,
+      env: { homedir: home, platform: process.platform },
+      cwd: root,
+      port: 0,
+      writeLockFile: false,
+    });
+    const post = (payload: Record<string, unknown>) =>
+      d.app.inject({
+        method: "POST",
+        url: "/projects/" + d.defaultProject!.project.id + "/chat-turns",
+        payload,
+      });
+    try {
+      const turn = await post({
+        prompt: "Restyle the toolbar",
+        model: "writer",
+        team: false,
+      });
+      expect(turn.statusCode).toBe(202);
+      expect(turn.json<Run>().chat?.agents).toMatchObject([
+        {
+          assignment: "lead",
+          station: { id: "writer", model: "fixture-model", role: "engineer" },
+        },
+      ]);
+      expect(turn.json<Run>().chat?.coordinator).toBeUndefined();
+      await d.defaultProject!.queue.idle();
+      expect(called.map((c) => c.stationId)).toEqual(["writer"]);
+
+      const solo = await post({ prompt: "Refactor the project", team: false });
+      expect(solo.statusCode).toBe(202);
+      await d.defaultProject!.queue.idle();
+      expect(called.map((c) => c.stationId)).toEqual(["writer", "writer"]);
+
+      const pinned = await post({
+        prompt: "Review server.ts",
+        model: "writer",
+      });
+      expect(pinned.statusCode).toBe(202);
+      expect(pinned.json<Run>().chat?.agents.at(-1)).toMatchObject({
+        assignment: "lead",
+        station: { id: "writer", role: "reviewer" },
+      });
+      await d.defaultProject!.queue.idle();
+      expect(called.at(-1)).toMatchObject({
+        stationId: "writer",
+        readOnlyTools: true,
+      });
+
+      const callsBeforeRefusals = called.length;
+      for (const [model, prompt, extra, reason] of [
+        ["missing", "Say hello", {}, /unavailable/],
+        ["claude-code", "Say hello", {}, /usage cap/],
+        ["ollama/local", "What does server.ts do?", {}, /workspace reader/],
+        ["ollama/local", "Write a file", {}, /workspace writer/],
+        ["ollama/local", "Say hello", { access: "full" }, /workspace writer/],
+      ] as const) {
+        const res = await post({ prompt, model, ...extra });
+        expect(res.statusCode).toBe(409);
+        expect(res.json().error).toContain(model);
+        expect(res.json().error).toMatch(reason);
+      }
+      expect(called).toHaveLength(callsBeforeRefusals);
+      expect(askModel).not.toHaveBeenCalled();
+      expect((await post({ prompt: "Say hello", model: " " })).statusCode).toBe(
+        400,
+      );
+      expect((await post({ prompt: "Say hello" })).statusCode).toBe(202);
+      await d.defaultProject!.queue.idle();
+      expect(askModel).toHaveBeenCalled();
+    } finally {
+      await d.close();
+    }
+  });
   it("routes around capped providers and refuses a local worker for edits", () => {
     const stations = [
       { id: "a", harness: "codex", role: "engineer" as const },
@@ -250,6 +366,6 @@ describe("project chat", () => {
     // A seat the user picked for this turn wins, without a misleading note.
     const picked = lead("Restyle the toolbar", "codex");
     expect(picked.agents.at(-1)?.station.harness).toBe("codex");
-    expect(picked.reason).toBe("Selected model");
+    expect(picked.reason).toBe("Selected model · Solo");
   });
 });

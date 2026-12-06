@@ -215,9 +215,12 @@ export function createHarnessExecutor(
     let thrown: unknown = null;
     try {
       if (chat) {
-        if (chat.agents.some((a) => capped.includes(a.station.harness)))
+        const cappedAgent = chat.agents.find((a) =>
+          capped.includes(a.station.harness),
+        );
+        if (cappedAgent)
           throw new HarnessRunError(
-            "A selected provider reached its usage cap before this turn started. Retry to route again.",
+            `The ${cappedAgent.assignment} "${cappedAgent.station.id}" reached its provider usage cap before this turn started.`,
           );
         const helpers = chat.agents.filter((a) => a.assignment !== "lead");
         // Only read-only delegates overlap. The lead owns the writing turn after both handoffs settle.

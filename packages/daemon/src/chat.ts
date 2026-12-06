@@ -142,16 +142,51 @@ export function uiLead(seat: Station): { station: Station; note: string } {
   };
 }
 
+/**
+ * A prompt that is about the workspace: it asks to read or go through files,
+ * or names one. A router that calls that a text-only "answer" sends it to a
+ * model that cannot open a file, which then answers from the file *name* —
+ * correct by luck at best. Measured: "what does server.mjs do?" was routed to
+ * a local model that described a file it never read.
+ */
+export function readsWorkspace(prompt: string): boolean {
+  // Library names that look like files ("Node.js", "Next.js") are about the
+  // world, not the workspace, and code pasted into the prompt can be answered
+  // from the prompt — so bare "code" and "source" are not workspace words,
+  // and a fenced block is removed before looking for file names.
+  const text = prompt
+    .replace(/```[\s\S]*?(?:```|$)/g, " ")
+    .replace(
+      /\b(?:node|next|nuxt|vue|react|express|three|chart|d3|deno|ember|backbone|socket\.io)\.js\b/gi,
+      " ",
+    );
+  return (
+    /\b(?:read|open|look (?:at|through)|inspect|scan|list|go through|summari[sz]e|explain|review|describe|walk me through)\b[^.?!\n]*\b(?:files?|repo|repository|codebase|project|director(?:y|ies)|folders?)\b/i.test(
+      text,
+    ) ||
+    /\b[\w./-]+\.(?:[cm]?[jt]sx?|py|rs|go|java|kt|swift|json|toml|ya?ml|md|css|scss|html?|c|cc|cpp|h|hpp|cs|rb|php|sh|ps1|sql)\b/i.test(
+      text,
+    ) ||
+    // A path into the tree. Only explicit ones: "and/or" and "client/server"
+    // have a slash too.
+    /(?:^|[\s`'"(])(?:\.{1,2}\/|(?:src|lib|app|apps|packages|tests?|docs|scripts|components|pages|public)\/)[\w.-]/i.test(
+      text,
+    )
+  );
+}
+
 export function planChat(
   prompt: string,
   seats: Station[],
   options: {
     model?: string;
     team: boolean;
+    fullAccess?: boolean;
+    hasImages?: boolean;
     capped: readonly string[];
     context?: string;
   },
-): Pick<ChatTurn, "agents" | "reason"> {
+): Pick<ChatTurn, "agents" | "reason" | "kind"> {
   const text = prompt.trim();
   const classify = /^(yes|continue|go ahead|do (it|that)|proceed)\b/i.test(text)
     ? (options.context ?? "") + " " + text
@@ -168,12 +203,23 @@ export function planChat(
     /\b(fix|make|add|build|implement|update|create|rename|change|remove|edit|write|refactor|migrate|rebuild|optimi[sz]e|install|test|patch|delete)\b/i.test(
       classify,
     ) || uiChange(classify);
-  const changes = !textOnly && !inquiry && asksChange;
-  const inspect =
-    !textOnly &&
-    /\b(repo|codebase|project|files?|function|bug|tests?|module|workspace|implementation)\b/i.test(
+  const readOnly =
+    /\b(?:read[- ]only (?:task|review)|do not (?:edit|modify|change|write)|without (?:editing|modifying|changing))\b/i.test(
       classify,
     );
+  const findAndFix = /^find\b.*\b(?:and|then) (?:fix|patch|repair)\b/is.test(
+    classify.trim(),
+  );
+  const changes =
+    options.fullAccess ||
+    (!textOnly && !readOnly && (!inquiry || findAndFix) && asksChange);
+  const inspect =
+    options.hasImages ||
+    readsWorkspace(classify) ||
+    (!textOnly &&
+      /\b(repo|codebase|project|files?|function|bug|tests?|module|workspace|implementation)\b/i.test(
+        classify,
+      ));
   const analysis =
     /\b(design|plan|explain|review|architecture|analy[sz]e)\b/i.test(classify);
   const eligible = seats.filter(
@@ -190,9 +236,33 @@ export function planChat(
   };
   const ranked = [...eligible].sort((a, b) => rank(a) - rank(b));
   const canLead = (s: Station) =>
-    (!options.model || options.model === s.id) &&
-    (!changes || s.role === "engineer") &&
+    (!changes || (s.role === "engineer" && s.harness !== "ollama")) &&
     (!inspect || s.harness !== "ollama");
+  let selected: Station | undefined;
+  if (options.model !== undefined) {
+    const matches = seats.filter((s) => s.id === options.model);
+    if (matches.length > 1)
+      throw new ChatError(
+        409,
+        `Model ID "${options.model}" matches multiple seats. Give the configured Station a unique ID.`,
+      );
+    selected = matches[0];
+    if (!selected || selected.role === "caller")
+      throw new ChatError(
+        409,
+        `Selected model "${options.model}" is unavailable. Check its setup and sign-in.`,
+      );
+    if (options.capped.includes(selected.harness))
+      throw new ChatError(
+        409,
+        `Selected model "${options.model}" has reached its provider usage cap.`,
+      );
+    if (!canLead(selected))
+      throw new ChatError(
+        409,
+        `Selected model "${options.model}" cannot lead this turn. It requires ${changes ? "a workspace writer" : "a workspace reader"}.`,
+      );
+  }
   // UI work goes to Claude Code on Opus — the same rule `chooseTeam` enforces,
   // so a turn the routing model failed on lands where it would have. A seat
   // the user picked (`options.model`) still wins: that is a choice made for
@@ -202,6 +272,7 @@ export function planChat(
     ? ranked.filter((s) => s.harness === "claude-code" && canLead(s))
     : [];
   const picked =
+    selected ??
     claude.find((s) => !s.model || s.model === UI_MODEL) ??
     claude[0] ??
     ranked.find(canLead);
@@ -212,11 +283,8 @@ export function planChat(
         ? "This task needs an available workspace agent. Choose or configure Claude Code or Codex."
         : "No eligible model is available. Check model setup, sign-in, and usage.",
     );
-  // A user-picked Codex seat on a UI turn is not a routing failure to report.
-  const routedUi =
-    ui && (!options.model || picked.harness === "claude-code")
-      ? uiLead(picked)
-      : null;
+  // A selected seat without a configured model keeps its CLI default, even on UI work.
+  const routedUi = ui && !selected ? uiLead(picked) : null;
   const lead = routedUi?.station ?? picked;
   const agents: ChatTurn["agents"] = [];
   if (options.team && (changes || analysis || inspect)) {
@@ -253,7 +321,14 @@ export function planChat(
         station: { ...scout, role: "reviewer", id: "scout/" + scout.id },
       });
   }
-  agents.push({ assignment: "lead", station: lead });
+  const kind = changes ? "edit" : inspect ? "inspect" : "answer";
+  agents.push({
+    assignment: "lead",
+    station:
+      kind !== "edit" && lead.role === "engineer"
+        ? { ...lead, role: "reviewer" }
+        : lead,
+  });
   const label = options.model
     ? "Selected model"
     : changes
@@ -263,7 +338,11 @@ export function planChat(
         : analysis
           ? "Analysis and planning"
           : "Conversation";
-  return { agents, reason: label + (routedUi?.note ?? "") };
+  return {
+    agents,
+    kind,
+    reason: label + (options.team ? "" : " · Solo") + (routedUi?.note ?? ""),
+  };
 }
 
 export async function runMetadata(store: RunStore, id: string) {

@@ -40,8 +40,8 @@ Commands:
   context [--project ID] [--runs N] Estimate context; --runs N adds cuesheet details
   models [--project ID]            List ready models for chat
   stations [--project ID]          List configured Stations and named workflows
-  run [--project ID] <prompt...>
-                                   Start an auto-routed chat
+  run [--project ID] [--solo] [--model ID] <prompt...>
+                                   Start a chat; use models to list lead IDs
   runs [--project ID]              List recent runs
   show <run-id> [--project ID]     Show a run record
   stop <run-id> [--project ID]     Stop a queued or active run
@@ -117,6 +117,8 @@ export async function runCli(
     }
     if (parsed.runs !== undefined && command !== "context")
       throw new CliError("--runs only applies to context.");
+    if ((parsed.solo || parsed.model !== undefined) && command !== "run")
+      throw new CliError("--solo and --model only apply to run.");
     const api = await connect(env, variables, fetcher);
 
     if (command === "updates") {
@@ -288,11 +290,15 @@ export async function runCli(
       }
       if (parsed.cuesheet !== undefined)
         throw new CliError(
-          "Chats route automatically. Run cuesheet run with your prompt.",
+          "Use --model to select a chat lead. Named cuesheets use the runs API.",
         );
       const run = await request<Run>(api, scope + "/chat-turns", fetcher, {
         method: "POST",
-        body: JSON.stringify({ prompt }),
+        body: JSON.stringify({
+          prompt,
+          ...(parsed.solo && { team: false }),
+          ...(parsed.model && { model: parsed.model }),
+        }),
       });
       write("Queued " + run.id + " in " + project.name + ".");
       write(
@@ -389,6 +395,8 @@ interface Parsed {
   /** `rewind --check`: ask, write nothing. */
   check?: boolean;
   runs?: string;
+  solo?: boolean;
+  model?: string;
 }
 
 function parse(args: readonly string[]): Parsed {
@@ -400,7 +408,10 @@ function parse(args: readonly string[]): Parsed {
       literal = true;
     } else if (
       !literal &&
-      (arg === "--project" || arg === "--cuesheet" || arg === "--runs")
+      (arg === "--project" ||
+        arg === "--cuesheet" ||
+        arg === "--runs" ||
+        arg === "--model")
     ) {
       const value = args[i + 1];
       if (value === undefined || value === "" || value.startsWith("--")) {
@@ -408,8 +419,11 @@ function parse(args: readonly string[]): Parsed {
       }
       if (arg === "--project") parsed.project = value;
       else if (arg === "--cuesheet") parsed.cuesheet = value;
+      else if (arg === "--model") parsed.model = value;
       else parsed.runs = value;
       i += 1;
+    } else if (!literal && arg === "--solo") {
+      parsed.solo = true;
     } else if (!literal && arg === "--check") {
       parsed.check = true;
     } else if (!literal && arg.startsWith("--")) {

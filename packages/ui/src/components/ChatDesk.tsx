@@ -131,6 +131,8 @@ export function ChatDesk({ desk, project, onSettings, onMemory }: Props) {
     files: string[];
   } | null>(null);
   const routed = useRef(new Set<string>());
+  const [solo, setSolo] = useState(false);
+  const [model, setModel] = useState("");
   const [candidates, setCandidates] = useState<Station[]>([]);
   // What model-less Claude Code / Codex seats run, from the stations probe.
   // A prop rather than module state so a late `/stations` answer re-renders
@@ -328,6 +330,8 @@ export function ChatDesk({ desk, project, onSettings, onMemory }: Props) {
       const run = await sendChat(project.id, {
         prompt: text.trim(),
         ...(last && { parent: last.id }),
+        ...(solo && { team: false }),
+        ...(model && { model }),
         ...(sent.length > 0 && { attachments: sent.map((s) => s.id!) }),
         ...(fullAccess && { access: "full" as const }),
       });
@@ -609,9 +613,8 @@ export function ChatDesk({ desk, project, onSettings, onMemory }: Props) {
                   <div className="welcome">
                     <h1>What should we build in {project.name}?</h1>
                     <p>
-                      Every task is routed automatically: a coordinator picks
-                      the lead agent, any helpers, and each one's model and
-                      effort.
+                      Choose Solo for one agent, or Auto team to allow helpers.
+                      Pick a lead model or let Cuesheet choose.
                     </p>
                     <div className="suggestions">
                       {SUGGESTIONS.map((s) => (
@@ -731,10 +734,17 @@ export function ChatDesk({ desk, project, onSettings, onMemory }: Props) {
                       )}
                     </div>
                     <div className="response" data-status="queued">
-                      <RoutingPending
-                        candidates={candidates}
-                        defaults={defaults}
-                      />
+                      {solo || model ? (
+                        <p role="status">
+                          Preparing {model || "the lead"}
+                          {solo ? " for a solo turn" : ""}…
+                        </p>
+                      ) : (
+                        <RoutingPending
+                          candidates={candidates}
+                          defaults={defaults}
+                        />
+                      )}
                     </div>
                   </article>
                 )}
@@ -866,12 +876,36 @@ export function ChatDesk({ desk, project, onSettings, onMemory }: Props) {
                     >
                       {fullAccess ? "⚠ Full access" : "◇ Sandboxed"}
                     </button>
-                    <span
-                      className="routing-label"
-                      title="Model and effort are chosen per agent, per turn"
+                    <select
+                      className="routing-choice"
+                      aria-label="Routing mode"
+                      value={solo ? "solo" : "auto"}
+                      disabled={busy}
+                      onChange={(e) => setSolo(e.target.value === "solo")}
                     >
-                      Auto · model + effort per agent
-                    </span>
+                      <option value="auto">Auto team</option>
+                      <option value="solo">Solo</option>
+                    </select>
+                    <select
+                      className="routing-choice"
+                      aria-label="Lead model"
+                      value={model}
+                      disabled={busy}
+                      onChange={(e) => setModel(e.target.value)}
+                    >
+                      <option value="">Auto lead</option>
+                      {model && !candidates.some((s) => s.id === model) && (
+                        <option value={model}>{model} (unavailable)</option>
+                      )}
+                      {candidates.map((s) => (
+                        <option value={s.id} key={s.id}>
+                          {s.id}
+                          {!(s.model && s.id.endsWith("/" + s.model))
+                            ? " · " + seatLabel(s, defaults)
+                            : ""}
+                        </option>
+                      ))}
+                    </select>
                     {activeRun ? (
                       <button
                         type="button"

@@ -706,7 +706,7 @@ the browser Desk's normal surface through the Vite proxy.
 | `POST` | `/api/projects/:id/chat-turns` | `{ "prompt", "parent"?, "attachments"?: [id, ...] }`. At most 8 ids from `uploads`; the daemon resolves them to files under `.cuesheet/uploads/` and lists their paths in each agent's brief. A turn may be attachments only. |
 | `GET` | `/api/projects/:id/chats` | The project's chat threads. |
 | `GET` | `/api/projects/:id/chats/:chatId/turns` | One thread's turns. |
-| `GET` | `/api/projects/:id/chat-models` | Ready models the router may choose from. |
+| `GET` | `/api/projects/:id/chat-models` | Ready Stations, including the `id` accepted by the chat-turn `model` field. |
 | `GET`/`PUT` | `/api/projects/:id/chat-memory` | Read `CUESHEET.md` (with `imported` agent context while it is blank), or save `{ "text", "revision" }`; a stale `revision` is refused with `409`, and more than 32 KiB with `413`. |
 | `GET` | `/api/projects/:id/terminals` | List the project's terminal sessions. |
 | `POST` | `/api/projects/:id/terminals` | Open a session in the project root (`201`). |
@@ -714,6 +714,8 @@ the browser Desk's normal surface through the Vite proxy.
 | `POST` | `/api/projects/:id/terminals/:tid/stop` | Stop the running command. |
 | `DELETE` | `/api/projects/:id/terminals/:tid` | Close the session. |
 | `WS` | `/api/projects/:id/terminals/:tid/ws` | Stream a session's output. |
+
+To run one lead without a model router, helpers, or a separate summarizer, send `"team": false`. The optional `"model"` is the exact Station ID from `chat-models`. A pin preserves that Station’s configured model or CLI default. Omitting `team` permits helpers even with a pinned lead. An unavailable, capped, or incompatible pin returns HTTP 409 before enqueue. Omitting both fields keeps automatic routing.
 
 `POST /api/projects/:id/chat-turns` also accepts `"access": "full"`. That one
 turn's lead runs outside the CLI sandbox: Claude Code with
@@ -749,7 +751,7 @@ curl -X POST http://127.0.0.1:7373/api/projects/PROJECT_ID/runs \
 The terminal client uses these same routes. From a built source checkout, use
 `npx cuesheet project add /path/to/project` to register a project and
 `npx cuesheet run --project PROJECT_ID "prompt"` to start an auto-routed chat.
-The client refuses `--cuesheet`, because chats route automatically; a named
+Add `--solo` for one agent or `--model ID` to pin the lead. The two flags can be combined. A named
 cuesheet is queued through `POST /api/projects/:id/runs`, as in the example
 above. `run` prints the run id; `runs`, `show`, `stop` and `rewind` inspect or
 control it. `models` lists ready chat models, `stations` lists configured

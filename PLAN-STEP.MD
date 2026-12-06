@@ -1,5 +1,9 @@
 # Cuesheet — Foundation Build Plan
 
+## Chat routing controls · 2026-12-05
+
+The Desk and CLI can request Solo and select a lead by its ready Station ID. The daemon resolves these requests locally before contacting a model router. Solo runs one lead. Auto team with a pinned lead permits read-only helpers. An ineligible pin refuses the turn before enqueue. On Apple Silicon, the packaged Desk submitted a Solo turn pinned to `ollama/qwen3:8b`, rendered the live model’s answer, and recorded one lead with no coordinator. HTTP and CLI regression tests cover other routing choices and refusal cases using fixture providers.
+
 ## macOS beta verification · 2026-12-05
 
 Starting from beta `6b6001f`, the desktop shell now adds common user and Homebrew tool directories before starting its embedded daemon. The POSIX project terminal handles shell-escaped directory names, preserves the exit status of a failed `cd`, and keeps the new directory when command output ends without a newline.

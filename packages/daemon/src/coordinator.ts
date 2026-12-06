@@ -14,7 +14,14 @@ import {
   type Effort,
   type Station,
 } from "@cuesheet/core";
-import { ChatError, isUiWork, UI_MODEL, uiChange, uiLead } from "./chat.js";
+import {
+  ChatError,
+  isUiWork,
+  readsWorkspace,
+  UI_MODEL,
+  uiChange,
+  uiLead,
+} from "./chat.js";
 import type { HarnessProber } from "./stations.js";
 
 export type ChatPlan = Pick<
@@ -255,39 +262,6 @@ export function orderByLatency(
 }
 
 const sharedLatency = createRouteLatency();
-
-/**
- * A prompt that is about the workspace: it asks to read or go through files,
- * or names one. A router that calls that a text-only "answer" sends it to a
- * model that cannot open a file, which then answers from the file *name* —
- * correct by luck at best. Measured: "what does server.mjs do?" was routed to
- * a local model that described a file it never read.
- */
-export function readsWorkspace(prompt: string): boolean {
-  // Library names that look like files ("Node.js", "Next.js") are about the
-  // world, not the workspace, and code pasted into the prompt can be answered
-  // from the prompt — so bare "code" and "source" are not workspace words,
-  // and a fenced block is removed before looking for file names.
-  const text = prompt
-    .replace(/```[\s\S]*?(?:```|$)/g, " ")
-    .replace(
-      /\b(?:node|next|nuxt|vue|react|express|three|chart|d3|deno|ember|backbone|socket\.io)\.js\b/gi,
-      " ",
-    );
-  return (
-    /\b(?:read|open|look (?:at|through)|inspect|scan|list|go through|summari[sz]e|explain|review|describe|walk me through)\b[^.?!\n]*\b(?:files?|repo|repository|codebase|project|director(?:y|ies)|folders?)\b/i.test(
-      text,
-    ) ||
-    /\b[\w./-]+\.(?:[cm]?[jt]sx?|py|rs|go|java|kt|swift|json|toml|ya?ml|md|css|scss|html?|c|cc|cpp|h|hpp|cs|rb|php|sh|ps1|sql)\b/i.test(
-      text,
-    ) ||
-    // A path into the tree. Only explicit ones: "and/or" and "client/server"
-    // have a slash too.
-    /(?:^|[\s`'"(])(?:\.{1,2}\/|(?:src|lib|app|apps|packages|tests?|docs|scripts|components|pages|public)\/)[\w.-]/i.test(
-      text,
-    )
-  );
-}
 
 export async function chooseTeam(
   prompt: string,

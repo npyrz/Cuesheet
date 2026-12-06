@@ -193,6 +193,37 @@ describe("the cuesheet CLI", () => {
     expect(await res.json()).toMatchObject([{ latest: runId }]);
   });
 
+  it("passes a Solo model selection to the daemon and surfaces a refused pin", async () => {
+    const d = await boot({
+      knownHarnesses: () => ["codex", "claude-code"],
+      prober: async (harness) => ({ harness, installed: true, authed: true }),
+      askModel: async () => {
+        throw Error("unexpected model router");
+      },
+    });
+    expect(await runCli(["project", "add"], cliOptions())).toBe(0);
+    const project = output[0]!.split("\t")[0];
+    output.length = 0;
+    expect(
+      await runCli(
+        ["run", "--model", "codex", "--solo", "Restyle a button"],
+        cliOptions(),
+      ),
+    ).toBe(0);
+    const id = output[0]!.split(" ")[1];
+    const detail = await (
+      await fetch(d.url + "/projects/" + project + "/runs/" + id)
+    ).json();
+    expect(detail).toMatchObject({
+      run: {
+        chat: { agents: [{ assignment: "lead", station: { id: "codex" } }] },
+      },
+    });
+    expect(
+      await runCli(["run", "--model", "gone", "hello"], cliOptions()),
+    ).toBe(1);
+    expect(errors.at(-1)).toMatch(/gone.*unavailable/);
+  });
   it("registers a project and starts an auto-routed chat from a nested directory", async () => {
     const active = await boot({
       knownHarnesses: () => ["codex"],
