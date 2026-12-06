@@ -59,6 +59,7 @@ import {
   type RunResultSummary,
   type HarnessId,
   type PatchFile,
+  type PatchReview,
   type RunStatus,
   type Station,
   type StationCost,
@@ -71,6 +72,7 @@ import { ZERO_COST } from "./executor.js";
 import { renderProjection } from "./projections.js";
 import { modelCaller } from "./coordinator.js";
 import { extractNotes, projectContext, seedChatMemory } from "./chat-memory.js";
+import { reviewPatch } from "./patch-review.js";
 import { runHook } from "./hooks.js";
 
 export interface HarnessExecutorOptions {
@@ -676,6 +678,10 @@ export function createHarnessExecutor(
     // The "after" half, on every path a run can end by — a failed or stopped
     // run's partial mess is the one most worth undoing. Best effort and short
     // once aborted, for the shutdown reason `runDiff` gives.
+    let review: PatchReview | undefined = chat?.review && {
+      decision: "abstain",
+      reason: "The writer did not finish with a verifiable Git candidate.",
+    };
     if (before !== null && workspace !== undefined) {
       const timeoutMs = ctx.signal.aborted ? 10_000 : 60_000;
       const after = await snapshotWorkspace({ cwd: workspace, timeoutMs });
@@ -688,6 +694,67 @@ export function createHarnessExecutor(
       // deciding whether to offer the button should be able to tell them
       // apart.
       if (own !== null) ctx.recordRewind(own);
+      if (
+        chat?.review &&
+        own !== null &&
+        after !== null &&
+        status === "done" &&
+        thrown === null &&
+        !ctx.signal.aborted
+      ) {
+        review = await reviewPatch({
+          request: chat.review,
+          cwd: workspace,
+          before,
+          tree: after,
+          patch: own,
+          prompt: ctx.run.prompt,
+          runId: ctx.run.id,
+          signal: ctx.signal,
+          maxBytes: maxBriefBytes,
+          onLine: (line) =>
+            ctx.emit({
+              t: "text",
+              stationId: "hook:" + chat.review?.check?.name,
+              chunk: line + "\n",
+              at: new Date().toISOString(),
+              runId: ctx.run.id,
+            }),
+          review: async (station, brief) => {
+            const harness = options.registry.get(station.harness);
+            if (
+              !harness ||
+              capped.includes(station.harness) ||
+              harness.vendor ===
+                (lead && options.registry.get(lead.station.harness)?.vendor)
+            )
+              throw Error("The independent reviewer is unavailable.");
+            const began = Date.now();
+            const out = await runStation(
+              ctx,
+              harness,
+              station,
+              env,
+              brief,
+              true,
+            );
+            addCost(cost, out.result.cost);
+            stationCosts.push({
+              stationId: station.id,
+              harness: harness.id,
+              vendor: harness.vendor,
+              cost: out.result.cost ?? { ...ZERO_COST },
+              durationMs: Date.now() - began,
+            });
+            if (out.status !== "done" || out.observedWrite)
+              throw Error(
+                out.result.error ??
+                  "The read-only reviewer did not finish successfully.",
+              );
+            return out.transcript;
+          },
+        });
+      }
     }
 
     // Re-thrown unchanged so the queue's `isAbort` still sees an `AbortError`
@@ -698,6 +765,10 @@ export function createHarnessExecutor(
     // has nowhere to put the reason — the queue reads `error` off a thrown
     // value and writes it onto the Run record. Returning `{ status: "failed" }`
     // would land a failed run in the list with no explanation.
+    if (review && status === "done" && review.decision !== "pass") {
+      status = "held";
+      error = review.reason;
+    }
     if (status === "failed" && !chat) {
       throw new HarnessRunError(error ?? "The harness reported a failure.");
     }
@@ -711,6 +782,7 @@ export function createHarnessExecutor(
       cost,
       durationMs: Date.now() - started,
       ...(chat && { answer }),
+      ...(review && { review }),
       ...(stationCosts.length > 0 && { stations: stationCosts }),
       ...(diff && diff.stat.filesChanged > 0 && { diff: diff.stat }),
       ...(verdicts.length > 0
@@ -802,6 +874,7 @@ async function runStation(
   station: Station,
   env: HostEnv,
   brief: string,
+  patchOnly = false,
 ): Promise<StationOutcome> {
   // Stamped centrally: a harness emits `{ t: "text", chunk }` and cannot
   // misattribute it to another run or another Station.
@@ -840,6 +913,7 @@ async function runStation(
     });
   const result = await harness.run({
     ...(ctx.run.chat && { terminalOutput: true }),
+    ...(patchOnly && { patchOnly: true }),
     ...(station.harness === "ollama" &&
       (ctx.run.chat?.gpuLayers ??
         ctx.run.chat?.modelLayers?.[station.model ?? ""]) !== undefined && {
@@ -852,11 +926,12 @@ async function runStation(
     ...(ctx.run.chat?.access === "full" &&
       station.role === "engineer" &&
       !station.id.includes("/") && { fullAccess: true }),
-    ...(ctx.run.chat?.attachments?.some((a) => a.type.startsWith("image/")) && {
-      images: ctx.run.chat.attachments
-        .filter((a) => a.type.startsWith("image/"))
-        .map((a) => a.path),
-    }),
+    ...(!patchOnly &&
+      ctx.run.chat?.attachments?.some((a) => a.type.startsWith("image/")) && {
+        images: ctx.run.chat.attachments
+          .filter((a) => a.type.startsWith("image/"))
+          .map((a) => a.path),
+      }),
     runId: ctx.run.id,
     stationId: station.id,
     station,

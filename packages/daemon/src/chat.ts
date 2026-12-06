@@ -182,6 +182,7 @@ export function planChat(
     model?: string;
     team: boolean;
     fullAccess?: boolean;
+    review?: boolean;
     hasImages?: boolean;
     capped: readonly string[];
     context?: string;
@@ -211,6 +212,7 @@ export function planChat(
     classify.trim(),
   );
   const changes =
+    options.review ||
     options.fullAccess ||
     (!textOnly && !readOnly && (!inquiry || findAndFix) && asksChange);
   const inspect =
@@ -341,7 +343,10 @@ export function planChat(
   return {
     agents,
     kind,
-    reason: label + (options.team ? "" : " · Solo") + (routedUi?.note ?? ""),
+    reason:
+      label +
+      (options.review ? " · Review required" : options.team ? "" : " · Solo") +
+      (routedUi?.note ?? ""),
   };
 }
 

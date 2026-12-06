@@ -90,6 +90,18 @@ export function routeLines(chat: ChatTurn): RouteLine[] {
       tone: a.assignment === "lead" ? "lead" : "helper",
     });
   }
+  if (chat.review) {
+    const reviewer = chat.review.reviewer;
+    lines.push({
+      key: "reviewer",
+      value: reviewer
+        ? seatLabel(reviewer) + " · read-only"
+        : "Unavailable · this turn will require review",
+      tone: reviewer ? "helper" : "warn",
+    });
+    if (chat.review.check)
+      lines.push({ key: "check", value: chat.review.check.name, tone: "meta" });
+  }
   if (chat.reason)
     lines.push({ key: "why", value: chat.reason, tone: "reason" });
   return lines;

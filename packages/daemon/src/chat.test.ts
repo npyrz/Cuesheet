@@ -1,8 +1,9 @@
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it, expect, vi } from "vitest";
 import {
+  run as spawnRun,
   createHarnessRegistry,
   createMockHarness,
   type Harness,
@@ -157,6 +158,100 @@ describe("project chat", () => {
       expect(full.statusCode).toBe(503);
     } finally {
       await d.close();
+    }
+  });
+  it("records a separate review and approved check against the writer's exact patch", async () => {
+    const home = await mkdtemp(join(tmpdir(), "cuesheet-chat-review-"));
+    const root = join(home, "repo");
+    await mkdir(root);
+    expect((await spawnRun("git", ["init"], { cwd: root })).code).toBe(0);
+    await writeFile(join(root, "prior.txt"), "already dirty");
+    await writeFile(
+      join(root, "test.cjs"),
+      'if(require("node:fs").readFileSync("edit.txt","utf8")!=="candidate") process.exit(1);',
+    );
+    await writeFile(
+      join(root, "cuesheet.toml"),
+      "[hook.verify]\ncommand=" +
+        JSON.stringify([process.execPath, "test.cjs"]) +
+        "\n",
+    );
+    const calls: RunContext[] = [];
+    const provider = (id: string): Harness => ({
+      ...createMockHarness(),
+      id,
+      vendor: id,
+      probe: async () => ({ installed: true, authed: true }),
+      usage: async () => [],
+      run: async (ctx) => {
+        calls.push(ctx);
+        if (ctx.station.role === "engineer")
+          await writeFile(join(root, "edit.txt"), "candidate");
+        else ctx.emit({ t: "text", chunk: "VERDICT: pass" });
+        return { status: "done" };
+      },
+    });
+    const d = await startDaemon({
+      ...harnessRuntime({
+        registry: createHarnessRegistry(["codex", "claude-code"].map(provider)),
+      }),
+      env: { homedir: home, platform: process.platform },
+      cwd: root,
+      port: 0,
+      writeLockFile: false,
+    });
+    const base = "/projects/" + d.defaultProject!.project.id;
+    const post = (extra: Record<string, unknown>) =>
+      d.app.inject({
+        method: "POST",
+        url: base + "/chat-turns",
+        payload: {
+          prompt: "Fix edit.txt",
+          review: true,
+          model: "codex",
+          ...extra,
+        },
+      });
+    try {
+      for (const invalid of [{ team: false }, { reviewCheck: "unknown" }])
+        expect((await post(invalid)).statusCode).toBe(400);
+      const submitted = await post({ reviewCheck: "verify" });
+      expect(submitted.statusCode).toBe(202);
+      const { id, chat } = submitted.json<Run>();
+      expect(chat?.review?.reviewer).toMatchObject({
+        harness: "claude-code",
+        role: "reviewer",
+      });
+      await d.defaultProject!.queue.idle();
+      const endpoint = base + "/runs/" + id;
+      const run = (await d.app.inject(endpoint)).json().run as Run;
+      expect(run.result?.error).toBeUndefined();
+      expect(run.result).toMatchObject({
+        status: "done",
+        review: { decision: "pass", check: { hook: "verify", outcome: "ok" } },
+      });
+      expect(calls).toHaveLength(2);
+      expect(calls[1]).toMatchObject({ readOnlyTools: true, patchOnly: true });
+      expect(calls[1]?.workspace.path).not.toBe(root);
+      const { patch } = (
+        await d.app.inject(endpoint + "/review?patch=1")
+      ).json<{ patch: string }>();
+      expect(patch).toContain("b/edit.txt");
+      expect(patch).not.toContain("prior.txt");
+      expect(calls[1]?.brief).toContain(patch);
+      expect((await d.app.inject(endpoint + "/review")).json()).toEqual({
+        freshness: "current",
+      });
+      await writeFile(join(root, "edit.txt"), "later edit");
+      expect((await d.app.inject(endpoint + "/review")).json()).toEqual({
+        freshness: "stale",
+      });
+      expect((await d.app.inject(endpoint + "/review?patch=1")).json()).toEqual(
+        { patch },
+      );
+    } finally {
+      await d.close();
+      await rm(home, { recursive: true, force: true });
     }
   });
   it("honors Solo and explicit leads before contacting a model router", async () => {

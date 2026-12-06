@@ -15,6 +15,7 @@ import type { DeskApi } from "../store/useDesk.js";
 import { SharedMemory } from "./SharedMemory.js";
 import { PlanUsage } from "./ProviderSettings.js";
 import { Markdown } from "./Markdown.js";
+import { ReviewEvidence } from "./ReviewEvidence.js";
 import { GitDesk } from "./GitDesk.js";
 import { TerminalPane } from "./TerminalPane.js";
 import { BrowserPane } from "./BrowserPane.js";
@@ -131,7 +132,10 @@ export function ChatDesk({ desk, project, onSettings, onMemory }: Props) {
     files: string[];
   } | null>(null);
   const routed = useRef(new Set<string>());
-  const [solo, setSolo] = useState(false);
+  const [mode, setMode] = useState("auto");
+  const solo = mode === "solo";
+  const [checks, setChecks] = useState<string[]>([]);
+  const [reviewCheck, setReviewCheck] = useState("");
   const [model, setModel] = useState("");
   const [candidates, setCandidates] = useState<Station[]>([]);
   // What model-less Claude Code / Codex seats run, from the stations probe.
@@ -217,6 +221,18 @@ export function ChatDesk({ desk, project, onSettings, onMemory }: Props) {
     },
     [],
   );
+  useEffect(() => {
+    let live = true;
+    setReviewCheck("");
+    setChecks([]);
+    void request<string[]>(`/projects/${project.id}/review-checks`).then(
+      (names) => live && setChecks(names),
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [project.id]);
   useEffect(() => {
     let live = true;
     void request<Station[]>(`/projects/${project.id}/chat-models`).then(
@@ -331,6 +347,10 @@ export function ChatDesk({ desk, project, onSettings, onMemory }: Props) {
         prompt: text.trim(),
         ...(last && { parent: last.id }),
         ...(solo && { team: false }),
+        ...(mode === "review" && {
+          review: true,
+          ...(reviewCheck && { reviewCheck }),
+        }),
         ...(model && { model }),
         ...(sent.length > 0 && { attachments: sent.map((s) => s.id!) }),
         ...(fullAccess && { access: "full" as const }),
@@ -613,8 +633,9 @@ export function ChatDesk({ desk, project, onSettings, onMemory }: Props) {
                   <div className="welcome">
                     <h1>What should we build in {project.name}?</h1>
                     <p>
-                      Choose Solo for one agent, or Auto team to allow helpers.
-                      Pick a lead model or let Cuesheet choose.
+                      Choose Solo for one agent, Auto team for helpers, or
+                      Review required for an independent patch review. Pick a
+                      lead model or let Cuesheet choose.
                     </p>
                     <div className="suggestions">
                       {SUGGESTIONS.map((s) => (
@@ -708,6 +729,14 @@ export function ChatDesk({ desk, project, onSettings, onMemory }: Props) {
                           {(r.error || r.result?.error) && (
                             <p role="alert">{r.error ?? r.result?.error}</p>
                           )}
+                          {r.result?.review && (
+                            <ReviewEvidence
+                              key={r.id}
+                              project={project.id}
+                              run={r}
+                              active={r.id === last?.id}
+                            />
+                          )}
                           <TurnMeta run={r} onChanges={() => setView("git")} />
                           {r.id !== focused?.id && (
                             <button
@@ -734,7 +763,7 @@ export function ChatDesk({ desk, project, onSettings, onMemory }: Props) {
                       )}
                     </div>
                     <div className="response" data-status="queued">
-                      {solo || model ? (
+                      {mode !== "auto" || model ? (
                         <p role="status">
                           Preparing {model || "the lead"}
                           {solo ? " for a solo turn" : ""}…
@@ -879,12 +908,13 @@ export function ChatDesk({ desk, project, onSettings, onMemory }: Props) {
                     <select
                       className="routing-choice"
                       aria-label="Routing mode"
-                      value={solo ? "solo" : "auto"}
+                      value={mode}
                       disabled={busy}
-                      onChange={(e) => setSolo(e.target.value === "solo")}
+                      onChange={(e) => setMode(e.target.value)}
                     >
                       <option value="auto">Auto team</option>
                       <option value="solo">Solo</option>
+                      <option value="review">Review required</option>
                     </select>
                     <select
                       className="routing-choice"
@@ -906,6 +936,21 @@ export function ChatDesk({ desk, project, onSettings, onMemory }: Props) {
                         </option>
                       ))}
                     </select>
+                    {mode === "review" && checks.length > 0 && (
+                      <select
+                        aria-label="Candidate check"
+                        value={reviewCheck}
+                        disabled={busy}
+                        onChange={(e) => setReviewCheck(e.target.value)}
+                      >
+                        <option value="">No check requested</option>
+                        {checks.map((name) => (
+                          <option key={name} value={name}>
+                            {name}
+                          </option>
+                        ))}
+                      </select>
+                    )}
                     {activeRun ? (
                       <button
                         type="button"

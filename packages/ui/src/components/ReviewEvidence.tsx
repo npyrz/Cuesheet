@@ -1,0 +1,122 @@
+import { useEffect, useState } from "react";
+import type { Run } from "@cuesheet/core";
+import { request } from "../api/client.js";
+
+export function ReviewEvidence({
+  project,
+  run,
+  active,
+}: {
+  project: string;
+  run: Run;
+  active: boolean;
+}) {
+  const review = run.result?.review;
+  const url = `/projects/${encodeURIComponent(project)}/runs/${encodeURIComponent(run.id)}/review`;
+  const [freshness, setFreshness] = useState<"current" | "stale" | "unknown">(
+    "unknown",
+  );
+  const [revision, refresh] = useState(0);
+  const [patch, setPatch] = useState<string>();
+  const [error, setError] = useState("");
+  const sha = review?.candidate?.sha256;
+  useEffect(() => {
+    if (!sha || (!active && revision === 0)) {
+      setFreshness("unknown");
+      return;
+    }
+    let live = true;
+    let pending = false;
+    const verify = async () => {
+      if (pending || document.hidden) return;
+      pending = true;
+      try {
+        const result = await request<{ freshness: typeof freshness }>(url);
+        if (live) setFreshness(result.freshness);
+      } catch {
+        if (live) setFreshness("unknown");
+      } finally {
+        pending = false;
+      }
+    };
+    void verify();
+    const timer = active
+      ? window.setInterval(() => void verify(), 30000)
+      : undefined;
+    window.addEventListener("focus", verify);
+    return () => {
+      live = false;
+      clearInterval(timer);
+      window.removeEventListener("focus", verify);
+    };
+  }, [url, sha, active, revision]);
+  if (!review) return null;
+  const reviewer = run.chat?.review?.reviewer;
+  const check = run.chat?.review?.check;
+  return (
+    <section aria-label="Patch review">
+      <strong>
+        Patch review ·{" "}
+        {review.decision === "pass"
+          ? "Passed"
+          : review.decision === "fail"
+            ? "Changes requested"
+            : "Incomplete"}
+      </strong>
+      {reviewer && (
+        <p>
+          Reviewer · {reviewer.id}
+          {reviewer.model && " · " + reviewer.model}
+        </p>
+      )}
+      <p>
+        {check
+          ? `Check · ${check.name} · ${review.check?.outcome ?? "not run"}`
+          : "No check requested"}
+      </p>
+      {review.findings?.map((f, i) => (
+        <p key={i}>
+          {f.severity} · {f.summary}
+        </p>
+      ))}
+      {sha && (
+        <>
+          <p>
+            Candidate <code title={sha}>{sha.slice(0, 12)}</code> ·{" "}
+            {freshness === "stale"
+              ? "Stale — workspace changed"
+              : freshness === "current"
+                ? "Workspace matched at last check"
+                : "Workspace match unverified"}
+          </p>
+          <button type="button" onClick={() => refresh((n) => n + 1)}>
+            Check workspace
+          </button>
+          <button
+            type="button"
+            onClick={async () => {
+              if (patch !== undefined) {
+                setPatch(undefined);
+                return;
+              }
+              try {
+                setError("");
+                setPatch(
+                  (await request<{ patch: string }>(url + "?patch=1")).patch,
+                );
+              } catch {
+                setError("The archived patch could not be loaded.");
+              }
+            }}
+          >
+            {patch === undefined
+              ? "View candidate patch"
+              : "Hide candidate patch"}
+          </button>
+          {error && <p role="alert">{error}</p>}
+          {patch !== undefined && <pre>{patch || "Empty patch"}</pre>}
+        </>
+      )}
+    </section>
+  );
+}

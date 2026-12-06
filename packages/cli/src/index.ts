@@ -40,7 +40,7 @@ Commands:
   context [--project ID] [--runs N] Estimate context; --runs N adds cuesheet details
   models [--project ID]            List ready models for chat
   stations [--project ID]          List configured Stations and named workflows
-  run [--project ID] [--solo] [--model ID] <prompt...>
+  run [--project ID] [--solo | --review [--review-check NAME]] [--model ID] <prompt...>
                                    Start a chat; use models to list lead IDs
   runs [--project ID]              List recent runs
   show <run-id> [--project ID]     Show a run record
@@ -119,6 +119,12 @@ export async function runCli(
       throw new CliError("--runs only applies to context.");
     if ((parsed.solo || parsed.model !== undefined) && command !== "run")
       throw new CliError("--solo and --model only apply to run.");
+    if ((parsed.review || parsed.reviewCheck) && command !== "run")
+      throw new CliError("--review and --review-check only apply to run.");
+    if (parsed.review && parsed.solo)
+      throw new CliError("Choose --review or --solo.");
+    if (parsed.reviewCheck && !parsed.review)
+      throw new CliError("--review-check requires --review.");
     const api = await connect(env, variables, fetcher);
 
     if (command === "updates") {
@@ -297,6 +303,8 @@ export async function runCli(
         body: JSON.stringify({
           prompt,
           ...(parsed.solo && { team: false }),
+          ...(parsed.review && { review: true }),
+          ...(parsed.reviewCheck && { reviewCheck: parsed.reviewCheck }),
           ...(parsed.model && { model: parsed.model }),
         }),
       });
@@ -370,7 +378,20 @@ export async function runCli(
       `${scope}/runs/${runId}`,
       fetcher,
     );
-    write(JSON.stringify(detail, null, 2));
+    if (detail.run.result?.review?.candidate) {
+      const verification = await request<{ freshness: string }>(
+        api,
+        `${scope}/runs/${runId}/review`,
+        fetcher,
+      ).catch(() => ({ freshness: "unknown" }));
+      write(
+        JSON.stringify(
+          { ...detail, reviewWorkspace: verification.freshness },
+          null,
+          2,
+        ),
+      );
+    } else write(JSON.stringify(detail, null, 2));
     return detail.run.status === "held" || detail.run.status === "failed"
       ? 1
       : 0;
@@ -396,6 +417,8 @@ interface Parsed {
   check?: boolean;
   runs?: string;
   solo?: boolean;
+  review?: boolean;
+  reviewCheck?: string;
   model?: string;
 }
 
@@ -411,6 +434,7 @@ function parse(args: readonly string[]): Parsed {
       (arg === "--project" ||
         arg === "--cuesheet" ||
         arg === "--runs" ||
+        arg === "--review-check" ||
         arg === "--model")
     ) {
       const value = args[i + 1];
@@ -419,9 +443,12 @@ function parse(args: readonly string[]): Parsed {
       }
       if (arg === "--project") parsed.project = value;
       else if (arg === "--cuesheet") parsed.cuesheet = value;
+      else if (arg === "--review-check") parsed.reviewCheck = value;
       else if (arg === "--model") parsed.model = value;
       else parsed.runs = value;
       i += 1;
+    } else if (!literal && arg === "--review") {
+      parsed.review = true;
     } else if (!literal && arg === "--solo") {
       parsed.solo = true;
     } else if (!literal && arg === "--check") {

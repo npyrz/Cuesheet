@@ -1,0 +1,97 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { expect, it, vi } from "vitest";
+import { diffSnapshots, run, snapshotWorkspace } from "@cuesheet/harness";
+import type { Station } from "@cuesheet/core";
+import { reviewPatch } from "./patch-review.js";
+
+it("checks the frozen tree after a live edit and withholds a pass when evidence is incomplete", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "cuesheet-review-test-"));
+  try {
+    await run("git", ["init"], { cwd });
+    const before = (await snapshotWorkspace({ cwd }))!;
+    await writeFile(join(cwd, "value.txt"), "candidate");
+    const tree = (await snapshotWorkspace({ cwd }))!;
+    const patch = (await diffSnapshots({ cwd, before, after: tree }))!;
+    await writeFile(join(cwd, "value.txt"), "later edit");
+    const reviewer: Station = {
+      id: "independent",
+      workspace: cwd,
+      harness: "codex",
+      role: "reviewer",
+      paths: ["**"],
+    };
+    const check = (script: string) => ({
+      name: "verify",
+      hook: {
+        command: [process.execPath, "-e", script],
+        timeout_seconds: 15,
+        on_failure: "fail" as const,
+      },
+    });
+    const review = vi.fn(async () => "VERDICT: pass");
+    const options = {
+      cwd,
+      before,
+      tree,
+      patch,
+      signal: new AbortController().signal,
+      runId: "fixture",
+      maxBytes: 100000,
+      prompt: "Edit value.txt",
+      review,
+      onLine: () => {},
+    };
+    const validCheck = check(
+      'if(require("node:fs").readFileSync("value.txt","utf8")!=="candidate") process.exit(1)',
+    );
+    expect(
+      await reviewPatch({
+        ...options,
+        request: { reviewer, check: validCheck },
+      }),
+    ).toMatchObject({ decision: "pass", check: { outcome: "ok" } });
+    review.mockClear();
+    expect(await reviewPatch({ ...options, request: {} })).toMatchObject({
+      decision: "abstain",
+      reason: expect.stringContaining("No independent reviewer"),
+    });
+    for (const script of [
+      "process.exit(1)",
+      'require("node:fs").writeFileSync("value.txt","changed")',
+    ]) {
+      expect(
+        await reviewPatch({
+          ...options,
+          request: { reviewer, check: check(script) },
+        }),
+      ).toMatchObject({ decision: "abstain", check: { outcome: "failed" } });
+    }
+    expect(
+      await reviewPatch({
+        ...options,
+        request: { reviewer: { ...reviewer, deny: ["value.txt"] } },
+      }),
+    ).toMatchObject({ decision: "abstain" });
+    expect(
+      await reviewPatch({
+        ...options,
+        patch: patch.replace("+candidate", "+something else"),
+        request: { reviewer },
+      }),
+    ).toMatchObject({ decision: "abstain" });
+    expect(review).not.toHaveBeenCalled();
+    review
+      .mockResolvedValueOnce("VERDICT: fail")
+      .mockResolvedValueOnce("I couldn't review the patch");
+    expect(
+      (await reviewPatch({ ...options, request: { reviewer } })).decision,
+    ).toBe("fail");
+    expect(
+      (await reviewPatch({ ...options, request: { reviewer } })).decision,
+    ).toBe("abstain");
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});

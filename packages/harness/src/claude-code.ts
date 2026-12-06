@@ -202,7 +202,11 @@ export function createClaudeCodeHarness(
         ctx.fullAccess ? "bypassPermissions" : options.permissionMode,
       );
       if (ctx.readOnlyTools)
-        args.push("--tools", "Read,Grep,Glob", "--strict-mcp-config");
+        args.push(
+          "--tools",
+          ctx.patchOnly ? "" : "Read,Grep,Glob",
+          "--strict-mcp-config",
+        );
 
       // The Station the *observer* checks against, which is not quite the
       // configured one — see `observedStation`.

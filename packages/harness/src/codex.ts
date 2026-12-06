@@ -195,9 +195,23 @@ export function createCodexHarness(options: CodexOptions = {}): Harness {
       // see `RunContext.fullAccess`. `sandboxFor` still never returns it.
       const args = buildArgs(
         ctx.station,
-        ctx.fullAccess ? "danger-full-access" : options.sandbox,
+        ctx.patchOnly
+          ? "read-only"
+          : ctx.fullAccess
+            ? "danger-full-access"
+            : options.sandbox,
         ctx.images,
       );
+
+      if (ctx.patchOnly)
+        args.splice(
+          1,
+          0,
+          "--ephemeral",
+          "--ignore-user-config",
+          "--disable",
+          "shell_tool",
+        );
 
       const state = createCodexState(
         // Resolved through `realpath` for the same reason `claude-code.ts`

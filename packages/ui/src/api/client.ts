@@ -317,6 +317,8 @@ export const sendChat = (
     prompt: string;
     parent?: string;
     team?: boolean;
+    review?: boolean;
+    reviewCheck?: string;
     model?: string;
     gpuLayers?: number;
     /** Ids from {@link uploadFile}; the daemon resolves them to paths. */

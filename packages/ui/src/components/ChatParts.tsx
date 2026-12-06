@@ -126,6 +126,17 @@ function Topology({
           seatLabel(lead.station, known),
           states[lead.station.id] ?? "queued",
         )}
+      {chat.review?.reviewer && (
+        <>
+          <span className="ops-link" />
+          {node(
+            chat.review.reviewer.id,
+            "reviewer",
+            seatLabel(chat.review.reviewer, known),
+            states[chat.review.reviewer.id] ?? "queued",
+          )}
+        </>
+      )}
     </div>
   );
 }
@@ -180,7 +191,19 @@ export const AgentOutput = memo(function AgentOutput({
         </small>
       </div>
     );
-  const agents = run.chat.agents;
+  const reviewer = run.chat.review?.reviewer;
+  const agents = [
+    ...run.chat.agents,
+    ...(reviewer
+      ? [
+          {
+            station: reviewer,
+            assignment: "reviewer",
+            task: "Review the candidate patch",
+          },
+        ]
+      : []),
+  ];
   const states: Record<string, AgentState> = {};
   for (const a of agents)
     states[a.station.id] = agentState(

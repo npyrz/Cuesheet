@@ -168,6 +168,7 @@ export interface CostDelta {
 export interface RunContext {
   gpuLayers?: number;
   readOnlyTools?: boolean;
+  patchOnly?: boolean;
   terminalOutput?: boolean;
   /** Attached image files, for CLIs that take images as input (Codex `--image`). */
   images?: readonly string[];

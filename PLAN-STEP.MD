@@ -1,5 +1,13 @@
 # Cuesheet — Foundation Build Plan
 
+## Post-edit patch review · 2026-12-05
+
+The Desk, CLI, and chat API support **Review required**. One writer produces a candidate. The daemon records its before and after Git trees and the SHA-256 of its archived patch. It reapplies that patch to the starting tree in a temporary Git repository and verifies the resulting tree. An optional, explicitly selected project hook runs in that checkout. The other connected provider reviews the complete in-scope patch read-only. A missing reviewer, failed check, or unreadable verdict holds the turn.
+
+The Desk shows the historical decision next to a fresh comparison with the working tree. The latest turn checks again on focus and every 30 seconds while visible. Earlier turns can be checked on demand. Only Git-visible changes count. The candidate checkout starts without ignored local dependencies. Staging edits for a future Apply action remains open.
+
+On Apple Silicon, the unsigned packaged Desk submitted a Codex writer with a Claude reviewer (run `20261206T034559931Z-0000`) and a Claude writer with a Codex reviewer (run `20261206T034812670Z-0000`). Both ran the selected fixture test, passed review, and displayed stale evidence after a later file edit. Both providers produced the same patch, SHA-256 `26d55588f4f1195c0e8e3190956b489d3713c2223b50f280594676994ac09f7e`.
+
 ## Packaged Mac provider verification · 2026-12-05
 
 Tested beta `0ca2ce3` in the unsigned arm64 Electron app on macOS 27.0.1. Each provider had a disposable Git project. The Desk submitted Solo turns through the model selector and composer, with ordinary sandbox settings. Each saved plan named exactly the selected lead. The CLI processes used existing account sign-ins. Temporary launcher wrappers kept Cuesheet and its MCP registration in an isolated profile and recorded process IDs for the Stop check.
@@ -14,7 +22,7 @@ Tested beta `0ca2ce3` in the unsigned arm64 Electron app on macOS 27.0.1. Each p
 - **Cancellation.** Stop worked during inspection and again after an engineer wrote `running` to a tracked file. In the latter case the provider process group exited, the run became `stopped`, and the saved diff matched the partial edit. The second planned write never appeared.
 - **Model availability.** The account rejected its configured Codex default, `gpt-6.2-astra`. Those attempts produced failed run records. The successful runs explicitly pinned a listed model in the fixture config and left the account default untouched.
 
-This covers pinned Solo on Apple Silicon. Automatic post-edit review of a frozen patch, Intel installation, and signed distribution remain open.
+This covers pinned Solo on Apple Silicon. Intel installation and signed distribution remain open.
 
 ## Chat routing controls · 2026-12-05
 

@@ -1,3 +1,5 @@
+import { patchDigest } from "./patch-review.js";
+import { snapshotWorkspace } from "@cuesheet/harness";
 import { chooseTeam, type AskModel, type ChatPlan } from "./coordinator.js";
 import { renderProjection } from "./projections.js";
 import type { Fact, Station } from "@cuesheet/core";
@@ -94,6 +96,37 @@ export function registerChatRoutes(
     if (!rt) return reply;
     return models(rt);
   });
+  app.get("/projects/:id/review-checks", async (req, reply) => {
+    const rt = await runtimeFor(req, reply);
+    if (!rt) return reply;
+    return Object.keys(rt.config().config.hook);
+  });
+  app.get("/projects/:id/runs/:runId/review", async (req, reply) => {
+    const rt = await runtimeFor(req, reply);
+    if (!rt) return reply;
+    const { runId } = req.params as { runId: string };
+    if (!isRunId(runId))
+      return reply.code(400).send({ error: "Malformed run id." });
+    const turn = await runMetadata(rt.store, runId);
+    const candidate = turn?.result?.review?.candidate;
+    if (!turn || !candidate)
+      return reply.code(404).send({ error: "No candidate recorded." });
+    const patch = await rt.store.getRewind(runId);
+    if (patch === null || patchDigest(patch) !== candidate.sha256)
+      return reply
+        .code(409)
+        .send({ error: "The archived candidate patch cannot be verified." });
+    if ((req.query as { patch?: string }).patch === "1") return { patch };
+    const current = await snapshotWorkspace({ cwd: turn.workspace });
+    return {
+      freshness:
+        current === null
+          ? "unknown"
+          : current === candidate.tree
+            ? "current"
+            : "stale",
+    };
+  });
   app.get("/projects/:id/chats", async (req, reply) => {
     const rt = await runtimeFor(req, reply);
     if (!rt) return reply;
@@ -126,6 +159,29 @@ export function registerChatRoutes(
     if (!rt) return reply;
     const body = (req.body ?? {}) as Record<string, unknown>;
     const { parent, model, team, gpuLayers, attachments, access } = body;
+    const { review, reviewCheck } = body;
+    if (
+      (review !== undefined && typeof review !== "boolean") ||
+      (review && team === false)
+    )
+      return reply.code(400).send({
+        error:
+          "Review required uses one writer and a separate reviewer. Choose Solo or Review required.",
+      });
+    const configured = rt.config().config.hook;
+    if (
+      reviewCheck !== undefined &&
+      (!review ||
+        typeof reviewCheck !== "string" ||
+        !Object.hasOwn(configured, reviewCheck))
+    )
+      return reply.code(400).send({
+        error: "Select a configured project hook for this reviewed turn.",
+      });
+    const check =
+      typeof reviewCheck === "string"
+        ? { name: reviewCheck, hook: configured[reviewCheck]! }
+        : undefined;
     const full = access === "full";
     const validIds =
       attachments === undefined ||
@@ -193,7 +249,8 @@ export function registerChatRoutes(
           }
           const keywordPlan = (): ChatPlan =>
             planChat(prompt, seats, {
-              team: team ?? true,
+              team: review ? false : (team ?? true),
+              review: review === true,
               capped,
               fullAccess: full,
               hasImages: files.some((f) => f.type.startsWith("image/")),
@@ -203,7 +260,7 @@ export function registerChatRoutes(
           let plan: ChatPlan;
           // A selected lead or a one-agent turn is decidable locally. Consulting
           // another provider here would already have sent it the user's task.
-          if (!ask || team === false || model !== undefined)
+          if (review || !ask || team === false || model !== undefined)
             plan = keywordPlan();
           else {
             const coordinatorContext = await Promise.all([
@@ -262,6 +319,21 @@ export function registerChatRoutes(
             const n = await gpu(s);
             if (n !== undefined && s.model) modelLayers[s.model] = n;
           }
+          const writer = plan.agents.at(-1)?.station;
+          const available =
+            review && writer
+              ? seats.filter(
+                  (s) =>
+                    s.id !== writer.id &&
+                    s.harness !== writer.harness &&
+                    (s.harness === "codex" || s.harness === "claude-code") &&
+                    (s.role === "engineer" || s.role === "reviewer") &&
+                    s.workspace === writer.workspace &&
+                    !capped.includes(s.harness),
+                )
+              : [];
+          const reviewer =
+            available.find((s) => s.role === "reviewer") ?? available[0];
           return rt.queue.enqueue({
             prompt,
             workspace: plan.agents.at(-1)?.station.workspace ?? rt.project.root,
@@ -269,6 +341,14 @@ export function registerChatRoutes(
             chat: {
               ...identity,
               ...plan,
+              ...(review && {
+                review: {
+                  ...(reviewer && {
+                    reviewer: { ...reviewer, role: "reviewer" as const },
+                  }),
+                  ...(check && { check }),
+                },
+              }),
               ...(files.length > 0 && { attachments: files }),
               ...(full && { access: "full" as const }),
               modelLayers,

@@ -20,7 +20,7 @@
  * putting the interface here would make core depend on spawning and I/O.
  */
 
-import type { Station } from "./config.js";
+import type { Hook, Station } from "./config.js";
 
 /** What a Station is *for*. Roles change permissions, not just prompts. */
 export const ROLES = ["engineer", "reviewer", "worker", "caller"] as const;
@@ -323,6 +323,7 @@ export interface ChatTurn {
   }[];
   reason: string;
   coordinator?: Station;
+  review?: { reviewer?: Station; check?: { name: string; hook: Hook } };
   kind?: "answer" | "inspect" | "edit";
   /**
    * `full` when the user opted this one turn out of the workspace sandbox:
@@ -335,7 +336,16 @@ export interface ChatTurn {
   gpuLayers?: number;
 }
 
+export interface PatchReview {
+  candidate?: { before: string; tree: string; sha256: string };
+  decision: VerdictDecision;
+  reason?: string;
+  findings?: Finding[];
+  check?: HookReport;
+}
+
 export interface RunResultSummary {
+  review?: PatchReview;
   /** Bounded lead reply for conversation replay without loading terminal logs. */
   answer?: string;
   status: RunStatus;
