@@ -12,7 +12,14 @@
  * own — and git runs with `--literal-pathspecs`, so a file called `*` or
  * `:(top)` is a file, not a pattern.
  */
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import {
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import nodePath from "node:path";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -436,6 +443,25 @@ async function writeMessage(
 
 // ── Routes ──────────────────────────────────────────────────────────────────
 
+const writing = new Set<string>();
+
+// Apply, branch switches and commits target the same checkout even when
+// two project registrations or symlinked paths refer to it.
+export async function withGitWrite<T>(
+  cwd: string,
+  task: () => Promise<T>,
+): Promise<T> {
+  const key = await realpath(cwd);
+  if (writing.has(key))
+    throw new GitError(409, "Another git action is still running.");
+  writing.add(key);
+  try {
+    return await task();
+  } finally {
+    writing.delete(key);
+  }
+}
+
 export function registerGitRoutes(
   app: FastifyInstance,
   runtimeFor: (
@@ -445,10 +471,6 @@ export function registerGitRoutes(
   probe: HarnessProber,
   deviceLayers: (s: Station) => Promise<number | undefined>,
 ) {
-  // One write at a time per repository: two pushes racing, or a commit
-  // landing mid-pull, is the confusing failure this avoids.
-  const busy = new Set<string>();
-
   function route(
     method: "GET" | "POST",
     url: string,
@@ -465,21 +487,15 @@ export function registerGitRoutes(
         const rt = await runtimeFor(req, reply);
         if (!rt) return reply;
         const cwd = rt.project.root;
-        if (method === "POST") {
-          if (busy.has(cwd))
-            return reply
-              .code(409)
-              .send({ error: "Another git action is still running." });
-          busy.add(cwd);
-        }
         try {
-          return await handler(cwd, req, rt);
+          const invoke = () => handler(cwd, req, rt);
+          return await (method === "POST"
+            ? withGitWrite(cwd, invoke)
+            : invoke());
         } catch (e) {
           if (e instanceof GitError)
             return reply.code(e.status).send({ error: e.message });
           throw e;
-        } finally {
-          if (method === "POST") busy.delete(cwd);
         }
       },
     });

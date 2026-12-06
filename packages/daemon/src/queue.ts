@@ -54,6 +54,7 @@ export interface RunQueue {
    * and mark them `interrupted` — never leave a run `running` forever.
    */
   shutdown(): Promise<void>;
+  withWorkspace<T>(task: () => Promise<T>): Promise<T>;
   activeRunId(): RunId | null;
   pendingRunIds(): RunId[];
 }
@@ -327,6 +328,14 @@ export function createRunQueue(options: RunQueueOptions): RunQueue {
   }
 
   return {
+    withWorkspace(task) {
+      const work = pump.then(task);
+      pump = work.then(
+        () => undefined,
+        () => undefined,
+      );
+      return work;
+    },
     async enqueue(input) {
       const run = await store.create({
         prompt: input.prompt,

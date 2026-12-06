@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { readFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it, expect, vi } from "vitest";
@@ -160,100 +160,212 @@ describe("project chat", () => {
       await d.close();
     }
   });
-  it("records a separate review and approved check against the writer's exact patch", async () => {
-    const home = await mkdtemp(join(tmpdir(), "cuesheet-chat-review-"));
-    const root = join(home, "repo");
-    await mkdir(root);
-    expect((await spawnRun("git", ["init"], { cwd: root })).code).toBe(0);
-    await writeFile(join(root, "prior.txt"), "already dirty");
-    await writeFile(
-      join(root, "test.cjs"),
-      'if(require("node:fs").readFileSync("edit.txt","utf8")!=="candidate") process.exit(1);',
-    );
-    await writeFile(
-      join(root, "cuesheet.toml"),
-      "[hook.verify]\ncommand=" +
-        JSON.stringify([process.execPath, "test.cjs"]) +
-        "\n",
-    );
-    const calls: RunContext[] = [];
-    const provider = (id: string): Harness => ({
-      ...createMockHarness(),
-      id,
-      vendor: id,
-      probe: async () => ({ installed: true, authed: true }),
-      usage: async () => [],
-      run: async (ctx) => {
-        calls.push(ctx);
-        if (ctx.station.role === "engineer")
-          await writeFile(join(root, "edit.txt"), "candidate");
-        else ctx.emit({ t: "text", chunk: "VERDICT: pass" });
-        return { status: "done" };
-      },
-    });
-    const d = await startDaemon({
-      ...harnessRuntime({
-        registry: createHarnessRegistry(["codex", "claude-code"].map(provider)),
-      }),
-      env: { homedir: home, platform: process.platform },
-      cwd: root,
-      port: 0,
-      writeLockFile: false,
-    });
-    const base = "/projects/" + d.defaultProject!.project.id;
-    const post = (extra: Record<string, unknown>) =>
-      d.app.inject({
-        method: "POST",
-        url: base + "/chat-turns",
-        payload: {
-          prompt: "Fix edit.txt",
-          review: true,
-          model: "codex",
-          ...extra,
+  it.each(["files", "sqlite"] as const)(
+    "isolates, reviews and applies the writer's patch exactly once (%s)",
+    async (storeBackend) => {
+      const home = await mkdtemp(join(tmpdir(), "cuesheet-chat-review-"));
+      const root = join(home, "repo");
+      await mkdir(root);
+      expect((await spawnRun("git", ["init"], { cwd: root })).code).toBe(0);
+      await writeFile(join(root, "prior.txt"), "already staged");
+      await spawnRun("git", ["add", "prior.txt"], { cwd: root });
+      await writeFile(join(root, ".gitignore"), "edit.txt\n");
+      const indexBefore = (
+        await spawnRun("git", ["ls-files", "--stage"], { cwd: root })
+      ).stdout;
+      await writeFile(join(root, "prior.txt"), "already dirty");
+      await writeFile(
+        join(root, "test.cjs"),
+        'if(require("node:fs").readFileSync("edit.txt","utf8")!=="candidate") process.exit(1);',
+      );
+      await writeFile(
+        join(root, "cuesheet.toml"),
+        "[hook.verify]\ncommand=" +
+          JSON.stringify([process.execPath, "test.cjs"]) +
+          "\n",
+      );
+      const calls: RunContext[] = [];
+      let decision = "pass";
+      const provider = (id: string): Harness => ({
+        ...createMockHarness(),
+        id,
+        vendor: id,
+        probe: async () => ({ installed: true, authed: true }),
+        usage: async () => [],
+        run: async (ctx) => {
+          calls.push(ctx);
+          if (ctx.station.role === "engineer") {
+            await writeFile(
+              join(ctx.workspace.path, ".gitignore"),
+              "# edit.txt is part of the candidate\n",
+            );
+            await writeFile(join(ctx.workspace.path, "edit.txt"), "candidate");
+          } else ctx.emit({ t: "text", chunk: "VERDICT: " + decision });
+          return { status: "done" };
         },
       });
-    try {
-      for (const invalid of [{ team: false }, { reviewCheck: "unknown" }])
-        expect((await post(invalid)).statusCode).toBe(400);
-      const submitted = await post({ reviewCheck: "verify" });
-      expect(submitted.statusCode).toBe(202);
-      const { id, chat } = submitted.json<Run>();
-      expect(chat?.review?.reviewer).toMatchObject({
-        harness: "claude-code",
-        role: "reviewer",
+      const d = await startDaemon({
+        storeBackend,
+        ...harnessRuntime({
+          registry: createHarnessRegistry(
+            ["codex", "claude-code"].map(provider),
+          ),
+        }),
+        env: { homedir: home, platform: process.platform },
+        cwd: root,
+        port: 0,
+        writeLockFile: false,
       });
-      await d.defaultProject!.queue.idle();
-      const endpoint = base + "/runs/" + id;
-      const run = (await d.app.inject(endpoint)).json().run as Run;
-      expect(run.result?.error).toBeUndefined();
-      expect(run.result).toMatchObject({
-        status: "done",
-        review: { decision: "pass", check: { hook: "verify", outcome: "ok" } },
-      });
-      expect(calls).toHaveLength(2);
-      expect(calls[1]).toMatchObject({ readOnlyTools: true, patchOnly: true });
-      expect(calls[1]?.workspace.path).not.toBe(root);
-      const { patch } = (
-        await d.app.inject(endpoint + "/review?patch=1")
-      ).json<{ patch: string }>();
-      expect(patch).toContain("b/edit.txt");
-      expect(patch).not.toContain("prior.txt");
-      expect(calls[1]?.brief).toContain(patch);
-      expect((await d.app.inject(endpoint + "/review")).json()).toEqual({
-        freshness: "current",
-      });
-      await writeFile(join(root, "edit.txt"), "later edit");
-      expect((await d.app.inject(endpoint + "/review")).json()).toEqual({
-        freshness: "stale",
-      });
-      expect((await d.app.inject(endpoint + "/review?patch=1")).json()).toEqual(
-        { patch },
-      );
-    } finally {
-      await d.close();
-      await rm(home, { recursive: true, force: true });
-    }
-  });
+      const base = "/projects/" + d.defaultProject!.project.id;
+      const post = (extra: Record<string, unknown>) =>
+        d.app.inject({
+          method: "POST",
+          url: base + "/chat-turns",
+          payload: {
+            prompt: "Fix edit.txt",
+            review: true,
+            model: "codex",
+            ...extra,
+          },
+        });
+      try {
+        for (const invalid of [
+          { access: "full" },
+          { team: false },
+          { reviewCheck: "unknown" },
+        ])
+          expect((await post(invalid)).statusCode).toBe(400);
+        const submitted = await post({ reviewCheck: "verify" });
+        expect(submitted.statusCode).toBe(202);
+        const { id, chat } = submitted.json<Run>();
+        expect(chat?.review?.reviewer).toMatchObject({
+          harness: "claude-code",
+          role: "reviewer",
+        });
+        await d.defaultProject!.queue.idle();
+        const endpoint = base + "/runs/" + id;
+        const run = (await d.app.inject(endpoint)).json().run as Run;
+        expect(run.result?.error).toBeUndefined();
+        expect(run.result).toMatchObject({
+          status: "done",
+          review: {
+            decision: "pass",
+            check: { hook: "verify", outcome: "ok" },
+          },
+        });
+        expect(calls).toHaveLength(2);
+        expect(calls[0]?.workspace.path).not.toBe(root);
+        await expect(readFile(join(root, "edit.txt"))).rejects.toMatchObject({
+          code: "ENOENT",
+        });
+        const apply = (sha256 = run.result!.review!.candidate!.sha256) =>
+          d.app.inject({
+            method: "POST",
+            url: endpoint + "/apply",
+            payload: { sha256 },
+          });
+        expect((await apply("0".repeat(64))).statusCode).toBe(409);
+        expect(
+          (
+            await d.app.inject({
+              method: "POST",
+              url: endpoint + "/rewind",
+              payload: {},
+            })
+          ).statusCode,
+        ).toBe(409);
+        expect(calls[1]).toMatchObject({
+          readOnlyTools: true,
+          patchOnly: true,
+        });
+        expect(calls[1]?.workspace.path).not.toBe(root);
+        const { patch } = (
+          await d.app.inject(endpoint + "/review?patch=1")
+        ).json<{ patch: string }>();
+        expect(patch).toContain("b/edit.txt");
+        expect(patch).not.toContain("prior.txt");
+        expect(calls[1]?.brief).toContain(patch);
+        expect((await d.app.inject(endpoint + "/review")).json()).toEqual({
+          freshness: "current",
+        });
+        await writeFile(join(root, "edit.txt"), "later edit");
+        await writeFile(join(root, "prior.txt"), "new user edit");
+        expect((await d.app.inject(endpoint + "/review")).json()).toEqual({
+          freshness: "stale",
+        });
+        expect(
+          (await d.app.inject(endpoint + "/review?patch=1")).json(),
+        ).toEqual({ patch });
+        expect((await apply()).statusCode).toBe(409);
+        expect(await readFile(join(root, "edit.txt"), "utf8")).toBe(
+          "later edit",
+        );
+        await rm(join(root, "edit.txt"));
+        await writeFile(join(root, "prior.txt"), "already dirty");
+        const originalRef = (
+          await spawnRun("git", ["symbolic-ref", "HEAD"], { cwd: root })
+        ).stdout.trim();
+        await spawnRun(
+          "git",
+          ["symbolic-ref", "HEAD", "refs/heads/other-branch"],
+          { cwd: root },
+        );
+        expect((await apply()).statusCode).toBe(409);
+        await spawnRun("git", ["symbolic-ref", "HEAD", originalRef], {
+          cwd: root,
+        });
+        const results = await Promise.all([apply(), apply()]);
+        expect(results.map((r) => r.json())).toEqual([
+          { application: "applied" },
+          { application: "applied" },
+        ]);
+        expect(await readFile(join(root, "edit.txt"), "utf8")).toBe(
+          "candidate",
+        );
+        expect(await readFile(join(root, "prior.txt"), "utf8")).toBe(
+          "already dirty",
+        );
+        expect(
+          (await spawnRun("git", ["ls-files", "--stage"], { cwd: root }))
+            .stdout,
+        ).toBe(indexBefore);
+        await d.defaultProject!.store.update(id, { application: "applying" });
+        expect((await apply()).statusCode).toBe(200);
+        expect((await d.app.inject(endpoint + "/review")).json()).toMatchObject(
+          {
+            freshness: "current",
+            application: "applied",
+          },
+        );
+        await writeFile(join(root, "edit.txt"), "after apply");
+        expect((await apply()).statusCode).toBe(200);
+        expect(await readFile(join(root, "edit.txt"), "utf8")).toBe(
+          "after apply",
+        );
+        decision = "fail";
+        const rejected = (await post({})).json<Run>();
+        await d.defaultProject!.queue.idle();
+        const rejectedPath = base + "/runs/" + rejected.id;
+        const held = (await d.app.inject(rejectedPath)).json().run as Run;
+        expect(held.status).toBe("held");
+        expect(
+          (
+            await d.app.inject({
+              method: "POST",
+              url: rejectedPath + "/apply",
+              payload: { sha256: held.result!.review!.candidate!.sha256 },
+            })
+          ).statusCode,
+        ).toBe(409);
+        expect(await readFile(join(root, "edit.txt"), "utf8")).toBe(
+          "after apply",
+        );
+      } finally {
+        await d.close();
+        await rm(home, { recursive: true, force: true });
+      }
+    },
+  );
   it("honors Solo and explicit leads before contacting a model router", async () => {
     const home = await mkdtemp(join(tmpdir(), "cuesheet-chat-selection-"));
     const root = join(home, "repo");

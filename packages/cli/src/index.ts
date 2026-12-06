@@ -43,6 +43,8 @@ Commands:
   run [--project ID] [--solo | --review [--review-check NAME]] [--model ID] <prompt...>
                                    Start a chat; use models to list lead IDs
   runs [--project ID]              List recent runs
+  patch <run-id> [--project ID]    Print the archived review patch
+  apply <run-id> [--project ID]    Apply the approved candidate to the working copy
   show <run-id> [--project ID]     Show a run record
   stop <run-id> [--project ID]     Stop a queued or active run
   rewind <run-id> [--check] [--project ID]
@@ -107,6 +109,8 @@ export async function runCli(
         "show",
         "stop",
         "rewind",
+        "apply",
+        "patch",
         "context",
       ].includes(command)
     ) {
@@ -335,6 +339,27 @@ export async function runCli(
       );
     }
     const runId = encodeURIComponent(parsed.positionals[0] ?? "");
+    if (command === "patch") {
+      const { patch } = await request<{ patch: string }>(
+        api,
+        `${scope}/runs/${runId}/review?patch=1`,
+        fetcher,
+      );
+      write(patch);
+      return 0;
+    }
+    if (command === "apply") {
+      const path = `${scope}/runs/${runId}`;
+      const { run } = await request<{ run: Run }>(api, path, fetcher);
+      const sha256 = run.result?.review?.candidate?.sha256;
+      if (!sha256) throw new CliError("No reviewed candidate recorded.");
+      await request(api, path + "/apply", fetcher, {
+        method: "POST",
+        body: JSON.stringify({ sha256 }),
+      });
+      write("Applied candidate " + sha256 + " to the working copy.");
+      return 0;
+    }
     if (command === "rewind") {
       // A refusal — conflict, already rewound, a run still going — arrives as
       // the daemon's own sentence through `request`, paths included, and

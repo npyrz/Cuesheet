@@ -895,7 +895,7 @@ export function ChatDesk({ desk, project, onSettings, onMemory }: Props) {
                       type="button"
                       className="pill"
                       aria-pressed={fullAccess}
-                      disabled={busy}
+                      disabled={busy || mode === "review"}
                       title={
                         fullAccess
                           ? "Full access for the next message: the lead can run any command and change files outside this project. Click to sandbox again."
@@ -910,7 +910,10 @@ export function ChatDesk({ desk, project, onSettings, onMemory }: Props) {
                       aria-label="Routing mode"
                       value={mode}
                       disabled={busy}
-                      onChange={(e) => setMode(e.target.value)}
+                      onChange={(e) => {
+                        setMode(e.target.value);
+                        if (e.target.value === "review") setFullAccess(false);
+                      }}
                     >
                       <option value="auto">Auto team</option>
                       <option value="solo">Solo</option>

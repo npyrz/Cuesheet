@@ -72,6 +72,7 @@ import { ZERO_COST } from "./executor.js";
 import { renderProjection } from "./projections.js";
 import { modelCaller } from "./coordinator.js";
 import { extractNotes, projectContext, seedChatMemory } from "./chat-memory.js";
+import { withCandidateWorkspace } from "./candidate-workspace.js";
 import { reviewPatch } from "./patch-review.js";
 import { runHook } from "./hooks.js";
 
@@ -120,12 +121,16 @@ export function createHarnessExecutor(
 ): RunExecutor {
   const env = options.env ?? hostEnv();
 
-  return async (ctx: ExecutionContext): Promise<RunResultSummary> => {
+  const execute = async (
+    ctx: ExecutionContext,
+    projectRoot: string | undefined,
+  ): Promise<RunResultSummary> => {
     const started = Date.now();
     // Before anything reads the context files. Failure is swallowed on
     // purpose: the daemon records why, and a stale or missing map costs an
     // agent some exploration — never the run.
-    await options.refreshContext?.().catch(() => undefined);
+    if (ctx.run.chat?.review?.delivery !== "manual")
+      await options.refreshContext?.().catch(() => undefined);
     const loaded = options.config();
     const chat = ctx.run.chat;
     const lead = chat?.agents.find((agent) => agent.assignment === "lead");
@@ -135,9 +140,7 @@ export function createHarnessExecutor(
     const facts =
       chat && options.memoryFacts ? await options.memoryFacts() : [];
     const context =
-      chat && options.projectRoot
-        ? await projectContext(options.projectRoot)
-        : null;
+      chat && projectRoot ? await projectContext(projectRoot) : null;
     const notes = context?.text ?? "";
     const conversation = [
       notes &&
@@ -537,7 +540,9 @@ export function createHarnessExecutor(
                   ? "Complete the task in the workspace. Helpers are read-only and cannot implement changes. Treat their reports as suggestions. Return a concise final report of the actual work, verification and any incomplete steps."
                   : "",
                 await attachmentBrief(chat.attachments, station),
-                context?.fresh && station.harness !== "ollama"
+                chat.review?.delivery !== "manual" &&
+                context?.fresh &&
+                station.harness !== "ollama"
                   ? FIRST_TURN_NOTES
                   : "",
                 "Current user request:\n" + ctx.run.prompt,
@@ -564,16 +569,15 @@ export function createHarnessExecutor(
         if (chat) {
           answer = outcome.transcript.slice(-24000);
           if (
+            chat.review?.delivery !== "manual" &&
             context?.fresh &&
-            options.projectRoot &&
+            projectRoot &&
             station.harness !== "ollama" &&
             outcome.status === "done"
           ) {
             const seeded = extractNotes(outcome.transcript);
             if (seeded)
-              await seedChatMemory(options.projectRoot, seeded).catch(
-                () => undefined,
-              );
+              await seedChatMemory(projectRoot, seeded).catch(() => undefined);
           }
           const router = chat.coordinator;
           // A local router does not rewrite a cloud lead's report: the lead
@@ -703,6 +707,8 @@ export function createHarnessExecutor(
         !ctx.signal.aborted
       ) {
         review = await reviewPatch({
+          ...(chat.review.delivery === "manual" &&
+            lead && { writer: lead.station }),
           request: chat.review,
           cwd: workspace,
           before,
@@ -797,6 +803,41 @@ export function createHarnessExecutor(
       ...((status === "held" || status === "failed") &&
         error !== undefined && { error }),
     };
+  };
+
+  return async (ctx) => {
+    const chat = ctx.run.chat;
+    if (chat?.review?.delivery !== "manual")
+      return execute(ctx, options.projectRoot);
+    if (
+      chat.access === "full" ||
+      chat.agents.length !== 1 ||
+      chat.agents[0]?.station.role !== "engineer"
+    )
+      throw Error("Manual Apply requires one sandboxed writer.");
+    return withCandidateWorkspace(
+      expandHome(ctx.run.workspace, env),
+      ctx.signal,
+      async (copy, target) => {
+        const agents = chat.agents.map((a) => ({
+          ...a,
+          station: { ...a.station, workspace: copy },
+        }));
+        // The run record points at the destination. Only the execution context
+        // points at the disposable writer. Its patch cannot be rewound on the destination.
+        const result = await execute(
+          {
+            ...ctx,
+            run: { ...ctx.run, workspace: copy, chat: { ...chat, agents } },
+            recordDiff: () => {},
+            recordRewind: ctx.recordDiff,
+          },
+          copy,
+        );
+        if (result.review) result.review.destination = target;
+        return result;
+      },
+    );
   };
 }
 
@@ -914,6 +955,8 @@ async function runStation(
   const result = await harness.run({
     ...(ctx.run.chat && { terminalOutput: true }),
     ...(patchOnly && { patchOnly: true }),
+    ...(ctx.run.chat?.review?.delivery === "manual" &&
+      station.role === "engineer" && { isolatedWriter: true }),
     ...(station.harness === "ollama" &&
       (ctx.run.chat?.gpuLayers ??
         ctx.run.chat?.modelLayers?.[station.model ?? ""]) !== undefined && {

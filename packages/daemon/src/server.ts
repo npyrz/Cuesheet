@@ -868,25 +868,6 @@ async function recordQuietly(
   }
 }
 
-/**
- * One rewind at a time per project.
- *
- * Two requests for the same run would both pass `git apply --check` and then
- * race to write the same files; serialised, the second sees the first's
- * result and answers "already rewound". Per project rather than global, so a
- * rewind in one repository never waits on another.
- */
-const rewinds = new Map<string, Promise<unknown>>();
-function rewindLock<T>(projectId: string, task: () => Promise<T>): Promise<T> {
-  const previous = rewinds.get(projectId) ?? Promise.resolve();
-  const next = previous.then(task, task);
-  rewinds.set(
-    projectId,
-    next.catch(() => undefined),
-  );
-  return next;
-}
-
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -1674,7 +1655,9 @@ function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
     const detail: RunDetailResponse = {
       ...rest,
       hasDiff: diff !== undefined,
-      hasRewind: (await runtime.store.getRewind(runId)) !== null,
+      hasRewind:
+        stored.run.application === "applied" ||
+        (await runtime.store.getRewind(runId)) !== null,
     };
     return detail;
   });
@@ -1721,7 +1704,10 @@ function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
       });
     }
 
-    const patch = await runtime.store.getRewind(runId);
+    const patch =
+      stored.run.application === "applied"
+        ? await runtime.store.getDiff(runId)
+        : await runtime.store.getRewind(runId);
     if (patch === null) {
       return reply.code(409).send({
         error:
@@ -1741,7 +1727,7 @@ function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
       return { outcome: "rewound", paths: [], dryRun };
     }
 
-    const result = await rewindLock(runtime.project.id, () =>
+    const result = await runtime.queue.withWorkspace(() =>
       rewindPatch({ cwd: workspace, patch, dryRun }),
     );
     switch (result.outcome) {

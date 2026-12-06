@@ -201,6 +201,15 @@ export function createClaudeCodeHarness(
         ctx.station,
         ctx.fullAccess ? "bypassPermissions" : options.permissionMode,
       );
+      if (ctx.isolatedWriter)
+        args.push(
+          "--tools",
+          "Read,Grep,Glob,Edit,Write",
+          "--strict-mcp-config",
+          "--setting-sources",
+          "",
+          "--disable-slash-commands",
+        );
       if (ctx.readOnlyTools)
         args.push(
           "--tools",

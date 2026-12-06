@@ -19,6 +19,9 @@ export function ReviewEvidence({
   const [revision, refresh] = useState(0);
   const [patch, setPatch] = useState<string>();
   const [error, setError] = useState("");
+  const [application, setApplication] = useState(run.application);
+  const [busy, setBusy] = useState(false);
+  const manual = run.chat?.review?.delivery === "manual";
   const sha = review?.candidate?.sha256;
   useEffect(() => {
     if (!sha || (!active && revision === 0)) {
@@ -31,8 +34,14 @@ export function ReviewEvidence({
       if (pending || document.hidden) return;
       pending = true;
       try {
-        const result = await request<{ freshness: typeof freshness }>(url);
-        if (live) setFreshness(result.freshness);
+        const result = await request<{
+          freshness: typeof freshness;
+          application?: Run["application"];
+        }>(url);
+        if (live) {
+          setFreshness(result.freshness);
+          setApplication(result.application);
+        }
       } catch {
         if (live) setFreshness("unknown");
       } finally {
@@ -54,7 +63,7 @@ export function ReviewEvidence({
   const reviewer = run.chat?.review?.reviewer;
   const check = run.chat?.review?.check;
   return (
-    <section aria-label="Patch review">
+    <section className="patch-review" aria-label="Patch review">
       <strong>
         Patch review ·{" "}
         {review.decision === "pass"
@@ -86,7 +95,9 @@ export function ReviewEvidence({
             {freshness === "stale"
               ? "Stale — workspace changed"
               : freshness === "current"
-                ? "Workspace matched at last check"
+                ? manual && application !== "applied"
+                  ? "Destination matches the starting snapshot"
+                  : "Workspace matched at last check"
                 : "Workspace match unverified"}
           </p>
           <button type="button" onClick={() => refresh((n) => n + 1)}>
@@ -101,6 +112,7 @@ export function ReviewEvidence({
               }
               try {
                 setError("");
+                refresh((n) => n + 1);
                 setPatch(
                   (await request<{ patch: string }>(url + "?patch=1")).patch,
                 );
@@ -113,6 +125,51 @@ export function ReviewEvidence({
               ? "View candidate patch"
               : "Hide candidate patch"}
           </button>
+          {manual && application === "applied" && (
+            <p role="status">Applied to working copy</p>
+          )}
+          {manual &&
+            application !== "applied" &&
+            run.status === "done" &&
+            review.decision === "pass" && (
+              <>
+                <p>Awaiting Apply</p>
+                {patch !== undefined && (
+                  <button
+                    type="button"
+                    disabled={
+                      busy ||
+                      (freshness !== "current" && application !== "applying")
+                    }
+                    onClick={async () => {
+                      setBusy(true);
+                      setError("");
+                      try {
+                        await request(
+                          url.slice(0, -"/review".length) + "/apply",
+                          {
+                            method: "POST",
+                            body: JSON.stringify({ sha256: sha }),
+                          },
+                        );
+                        setApplication("applied");
+                      } catch (e) {
+                        setError(
+                          e instanceof Error
+                            ? e.message
+                            : "Could not apply the candidate.",
+                        );
+                      } finally {
+                        setBusy(false);
+                        refresh((n) => n + 1);
+                      }
+                    }}
+                  >
+                    Apply reviewed patch
+                  </button>
+                )}
+              </>
+            )}
           {error && <p role="alert">{error}</p>}
           {patch !== undefined && <pre>{patch || "Empty patch"}</pre>}
         </>

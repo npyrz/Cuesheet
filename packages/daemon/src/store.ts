@@ -95,6 +95,7 @@ export interface RunDetailResponse {
 
 /** Fields a non-terminal transition may set. */
 export interface RunUpdate {
+  application?: "applying" | "applied";
   status?: RunStatus;
   startedAt?: string;
   cost?: Cost;
@@ -202,6 +203,7 @@ export function newRunRecord(
 export function applyRunUpdate(run: Run, patch: RunUpdate): Run {
   return {
     ...run,
+    ...(patch.application && { application: patch.application }),
     ...(patch.status !== undefined && { status: patch.status }),
     ...(patch.startedAt !== undefined && { startedAt: patch.startedAt }),
     ...(patch.cost !== undefined && { cost: patch.cost }),

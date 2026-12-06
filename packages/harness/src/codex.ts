@@ -195,14 +195,18 @@ export function createCodexHarness(options: CodexOptions = {}): Harness {
       // see `RunContext.fullAccess`. `sandboxFor` still never returns it.
       const args = buildArgs(
         ctx.station,
-        ctx.patchOnly
-          ? "read-only"
-          : ctx.fullAccess
-            ? "danger-full-access"
-            : options.sandbox,
+        ctx.isolatedWriter
+          ? "workspace-write"
+          : ctx.patchOnly
+            ? "read-only"
+            : ctx.fullAccess
+              ? "danger-full-access"
+              : options.sandbox,
         ctx.images,
       );
 
+      if (ctx.isolatedWriter)
+        args.splice(1, 0, "--ephemeral", "--ignore-user-config");
       if (ctx.patchOnly)
         args.splice(
           1,

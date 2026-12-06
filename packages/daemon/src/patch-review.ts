@@ -12,12 +12,14 @@ import {
   type Station,
 } from "@cuesheet/core";
 import { run, snapshotWorkspace } from "@cuesheet/harness";
+import { checkCandidateLinks } from "./candidate-workspace.js";
 import { runHook } from "./hooks.js";
 
 export const patchDigest = (patch: string) =>
   createHash("sha256").update(patch).digest("hex");
 
 export async function reviewPatch(options: {
+  writer?: Station;
   request: NonNullable<ChatTurn["review"]>;
   cwd: string;
   before: string;
@@ -73,8 +75,23 @@ export async function reviewPatch(options: {
     ]);
     if ((await git(frozen, ["write-tree"])).trim() !== tree)
       throw Error("The archived patch did not reproduce the candidate tree.");
-    if (request.check) {
+    const names = await git(frozen, [
+      "diff",
+      "--no-renames",
+      "--name-only",
+      "-z",
+      before,
+      tree,
+    ]);
+    const paths = names.split("\0").slice(0, -1);
+    const writer = options.writer;
+    if (writer && paths.some((path) => !checkPath(writer, path).allowed))
+      throw Error("The writer changed a path outside its permitted scope.");
+    if (request.check || writer) {
       await git(frozen, ["checkout-index", "--all"]);
+      if (writer) await checkCandidateLinks(frozen, signal);
+    }
+    if (request.check) {
       if ((await snapshotWorkspace({ cwd: frozen, signal })) !== tree)
         throw Error("The check workspace differs from the candidate.");
       const { report, error } = await runHook({
@@ -103,15 +120,6 @@ export async function reviewPatch(options: {
       throw Error("No independent reviewer is available for this workspace.");
     // Read names from the two trees. A file's content can itself look like
     // a diff header, and the path leash must cover every changed entry.
-    const names = await git(frozen, [
-      "diff",
-      "--no-renames",
-      "--name-only",
-      "-z",
-      before,
-      tree,
-    ]);
-    const paths = names.split("\0").slice(0, -1);
     if (
       !paths.length ||
       paths.some((path) => !checkPath(reviewer, path).allowed)

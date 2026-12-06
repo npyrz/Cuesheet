@@ -169,6 +169,7 @@ export interface RunContext {
   gpuLayers?: number;
   readOnlyTools?: boolean;
   patchOnly?: boolean;
+  isolatedWriter?: boolean;
   terminalOutput?: boolean;
   /** Attached image files, for CLIs that take images as input (Codex `--image`). */
   images?: readonly string[];

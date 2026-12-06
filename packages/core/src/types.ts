@@ -323,7 +323,11 @@ export interface ChatTurn {
   }[];
   reason: string;
   coordinator?: Station;
-  review?: { reviewer?: Station; check?: { name: string; hook: Hook } };
+  review?: {
+    delivery?: "manual";
+    reviewer?: Station;
+    check?: { name: string; hook: Hook };
+  };
   kind?: "answer" | "inspect" | "edit";
   /**
    * `full` when the user opted this one turn out of the workspace sandbox:
@@ -337,6 +341,7 @@ export interface ChatTurn {
 }
 
 export interface PatchReview {
+  destination?: { ref: string | null; head: string | null };
   candidate?: { before: string; tree: string; sha256: string };
   decision: VerdictDecision;
   reason?: string;
@@ -378,6 +383,7 @@ export interface RunResultSummary {
  * triggered Run is the same record with stricter defaults, not a new type.
  */
 export interface Run {
+  application?: "applying" | "applied";
   id: RunId;
   kind: "prompt" | "incident";
   status: RunStatus;

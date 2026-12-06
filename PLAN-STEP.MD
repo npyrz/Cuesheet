@@ -1,10 +1,16 @@
 # Cuesheet — Foundation Build Plan
 
+## Isolated reviewed edits and manual Apply · 2026-12-06
+
+Review required starts the writer in a disposable repository seeded from the destination's Git-visible contents. The writer, approved check, and independent reviewer finish before the user can apply anything. The Desk previews the archived patch and sends its SHA-256 to the same Apply route as the CLI. The daemon rechecks the branch, HEAD and working tree, applies through a temporary Git index, and records a receipt. Older runs keep their original review and rewind semantics.
+
+On an unsigned Apple Silicon build, a Codex writer with a Claude reviewer (run `20261206T171641164Z-0000`) and a Claude writer with a Codex reviewer (run `20261206T171704411Z-0001`) both fixed the fixture and passed its selected test. The working file stayed untouched until Apply. A deliberate edit produced a stale indicator and HTTP 409. After restoring the base, Apply produced exactly the previewed diff, the fixture test passed against the working copy, and the real index stayed clean.
+
 ## Post-edit patch review · 2026-12-05
 
 The Desk, CLI, and chat API support **Review required**. One writer produces a candidate. The daemon records its before and after Git trees and the SHA-256 of its archived patch. It reapplies that patch to the starting tree in a temporary Git repository and verifies the resulting tree. An optional, explicitly selected project hook runs in that checkout. The other connected provider reviews the complete in-scope patch read-only. A missing reviewer, failed check, or unreadable verdict holds the turn.
 
-The Desk shows the historical decision next to a fresh comparison with the working tree. The latest turn checks again on focus and every 30 seconds while visible. Earlier turns can be checked on demand. Only Git-visible changes count. The candidate checkout starts without ignored local dependencies. Staging edits for a future Apply action remains open.
+The Desk shows the historical decision next to a fresh comparison with the working tree. The latest turn checks again on focus and every 30 seconds while visible. Earlier turns can be checked on demand. Only Git-visible changes count. The candidate checkout starts without ignored local dependencies. Manual Apply was added in the following beta change.
 
 On Apple Silicon, the unsigned packaged Desk submitted a Codex writer with a Claude reviewer (run `20261206T034559931Z-0000`) and a Claude writer with a Codex reviewer (run `20261206T034812670Z-0000`). Both ran the selected fixture test, passed review, and displayed stale evidence after a later file edit. Both providers produced the same patch, SHA-256 `26d55588f4f1195c0e8e3190956b489d3713c2223b50f280594676994ac09f7e`.
 

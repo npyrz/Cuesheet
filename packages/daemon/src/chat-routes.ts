@@ -1,5 +1,6 @@
+import { withGitWrite } from "./git-routes.js";
 import { patchDigest } from "./patch-review.js";
-import { snapshotWorkspace } from "@cuesheet/harness";
+import { candidateFreshness, applyCandidate } from "./candidate-workspace.js";
 import { chooseTeam, type AskModel, type ChatPlan } from "./coordinator.js";
 import { renderProjection } from "./projections.js";
 import type { Fact, Station } from "@cuesheet/core";
@@ -111,21 +112,67 @@ export function registerChatRoutes(
     const candidate = turn?.result?.review?.candidate;
     if (!turn || !candidate)
       return reply.code(404).send({ error: "No candidate recorded." });
-    const patch = await rt.store.getRewind(runId);
+    const patch =
+      turn.chat?.review?.delivery === "manual"
+        ? await rt.store.getDiff(runId)
+        : await rt.store.getRewind(runId);
     if (patch === null || patchDigest(patch) !== candidate.sha256)
       return reply
         .code(409)
         .send({ error: "The archived candidate patch cannot be verified." });
     if ((req.query as { patch?: string }).patch === "1") return { patch };
-    const current = await snapshotWorkspace({ cwd: turn.workspace });
     return {
-      freshness:
-        current === null
-          ? "unknown"
-          : current === candidate.tree
-            ? "current"
-            : "stale",
+      freshness: await candidateFreshness(turn),
+      ...(turn.application && { application: turn.application }),
     };
+  });
+  app.post("/projects/:id/runs/:runId/apply", async (req, reply) => {
+    const rt = await runtimeFor(req, reply);
+    if (!rt) return reply;
+    const { runId } = req.params as { runId: string };
+    if (!isRunId(runId))
+      return reply.code(400).send({ error: "Malformed run id." });
+    const sha = (req.body as { sha256?: unknown } | null)?.sha256;
+    if (typeof sha !== "string" || !/^[a-f0-9]{64}$/.test(sha))
+      return reply.code(400).send({ error: "Supply the candidate SHA-256." });
+    if (rt.queue.activeRunId())
+      return reply.code(409).send({
+        error: "A run is using the workspace. Apply after it finishes.",
+      });
+    return rt.queue.withWorkspace(async () => {
+      const turn = await runMetadata(rt.store, runId);
+      if (!turn) return reply.code(404).send({ error: "Run not found." });
+      const review = turn.result?.review;
+      if (
+        turn.chat?.review?.delivery !== "manual" ||
+        turn.status !== "done" ||
+        !review?.destination ||
+        review.decision !== "pass" ||
+        review.candidate?.sha256 !== sha ||
+        (turn.chat.review.check && review.check?.outcome !== "ok")
+      )
+        return reply.code(409).send({
+          error:
+            "Apply requires the matching independently approved candidate.",
+        });
+      const patch = await rt.store.getDiff(runId);
+      if (!patch || patchDigest(patch) !== sha)
+        return reply
+          .code(409)
+          .send({ error: "The archived patch could not be verified." });
+      try {
+        await withGitWrite(turn.workspace, () =>
+          applyCandidate(turn, patch, (application) =>
+            rt.store.update(runId, { application }),
+          ),
+        );
+        return { application: "applied" };
+      } catch (e) {
+        return reply
+          .code(409)
+          .send({ error: e instanceof Error ? e.message : String(e) });
+      }
+    });
   });
   app.get("/projects/:id/chats", async (req, reply) => {
     const rt = await runtimeFor(req, reply);
@@ -167,6 +214,11 @@ export function registerChatRoutes(
       return reply.code(400).send({
         error:
           "Review required uses one writer and a separate reviewer. Choose Solo or Review required.",
+      });
+    if (review && access === "full")
+      return reply.code(400).send({
+        error:
+          "Review required uses a sandboxed writer in an isolated checkout.",
       });
     const configured = rt.config().config.hook;
     if (
@@ -343,6 +395,7 @@ export function registerChatRoutes(
               ...plan,
               ...(review && {
                 review: {
+                  delivery: "manual" as const,
                   ...(reviewer && {
                     reviewer: { ...reviewer, role: "reviewer" as const },
                   }),
