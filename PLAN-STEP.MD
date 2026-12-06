@@ -1,5 +1,21 @@
 # Cuesheet — Foundation Build Plan
 
+## Packaged Mac provider verification · 2026-12-05
+
+Tested beta `0ca2ce3` in the unsigned arm64 Electron app on macOS 27.0.1. Each provider had a disposable Git project. The Desk submitted Solo turns through the model selector and composer, with ordinary sandbox settings. Each saved plan named exactly the selected lead. The CLI processes used existing account sign-ins. Temporary launcher wrappers kept Cuesheet and its MCP registration in an isolated profile and recorded process IDs for the Stop check.
+
+| Lead | Inspect run | Edit run | Stop after first write |
+|---|---|---|---|
+| Codex CLI 0.154.0, ChatGPT sign-in, `gpt-6-astra`, low effort | `20261206T001638554Z-0000` | `20261206T001648991Z-0001` | `20261206T001745916Z-0000` |
+| Claude Code 2.1.331, Claude Pro sign-in, `sonnet` resolved to `claude-sonnet-5-5`, low effort | `20261206T001708947Z-0003` | `20261206T001713938Z-0004` | `20261206T001751465Z-0001` |
+
+- **Inspection.** Each lead read a fresh random value from a fixture file. The saved answer and the Desk displayed that value, and the tracked tree stayed clean.
+- **Editing.** Each lead fixed a doubling function. A separate Node process checked zero, negative, fractional, and positive inputs. Only `math.cjs` changed, and the daemon's patch matched the Git diff.
+- **Cancellation.** Stop worked during inspection and again after an engineer wrote `running` to a tracked file. In the latter case the provider process group exited, the run became `stopped`, and the saved diff matched the partial edit. The second planned write never appeared.
+- **Model availability.** The account rejected its configured Codex default, `gpt-6.2-astra`. Those attempts produced failed run records. The successful runs explicitly pinned a listed model in the fixture config and left the account default untouched.
+
+This covers pinned Solo on Apple Silicon. Automatic post-edit review of a frozen patch, Intel installation, and signed distribution remain open.
+
 ## Chat routing controls · 2026-12-05
 
 The Desk and CLI can request Solo and select a lead by its ready Station ID. The daemon resolves these requests locally before contacting a model router. Solo runs one lead. Auto team with a pinned lead permits read-only helpers. An ineligible pin refuses the turn before enqueue. On Apple Silicon, the packaged Desk submitted a Solo turn pinned to `ollama/qwen3:8b`, rendered the live model’s answer, and recorded one lead with no coordinator. HTTP and CLI regression tests cover other routing choices and refusal cases using fixture providers.
@@ -10,7 +26,7 @@ Starting from beta `6b6001f`, the desktop shell now adds common user and Homebre
 
 - On macOS 27.0.1 (Apple Silicon), the unsigned arm64 app opened a temporary project with a Finder-style system PATH. The terminal opened with ⌘J, ran in the project directory and found Claude Code, Codex and Ollama. ⇧⌘B opened the embedded browser and loaded a loopback preview.
 - The packaged chat completed a text turn through a local Ollama server using the installed `qwen3:8b` model. The answer appeared in the Desk and the daemon returned a completed run with its text events. A separate `gemma3:4b` attempt failed in Ollama while loading its vision projector, and the daemon recorded the failure.
-- Build, typecheck, lint, format and tests passed in CI order on Node 25.2.1. Across 94 test files, 1,261 tests passed and 9 skipped. Intel hardware, signed installation and live Codex/Claude editing, review and cancellation on Mac remain open.
+- Build, typecheck, lint, format and tests passed in CI order on Node 25.2.1. Across 94 test files, 1,261 tests passed and 9 skipped. The later packaged-provider verification above covers live inspection, editing and cancellation. Intel hardware, signed installation and post-edit review remain open.
 
 ## Windows chat harness · 2026-11-30
 
