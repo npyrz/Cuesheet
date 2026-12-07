@@ -1,8 +1,21 @@
 # Cuesheet — Foundation Build Plan
 
+## Paired Solo and Review required benchmark · 2026-12-06
+
+One paired fixture trial used the packaged Apple Silicon build at `52c6d45`. Solo ran first. Each arm started a new chat in a fresh clone of `8e8a0319c2011f03f017c5c4dca07e27de4184f3`, pinned the Codex writer to `gpt-6-astra` at low effort, and received the same prompt: “Fix the double function in math.cjs so it returns twice its numeric input. Change only that file.” No instructions seeded a first-draft defect. No project hook was selected. The independent Node check ran outside both chats on the delivered files, after manual Apply for the reviewed arm. It checked negative integers and fractions, signed zero, positive zero, a positive fraction and a positive integer. The baseline failed that check.
+
+| Mode | Run | Submit to terminal status | Input tokens (cache reads included) | Output tokens | Hidden checks |
+|---|---|---:|---:|---:|---:|
+| Solo | `20261207T031642891Z-0000` | 22.79 s | 83,474 | 477 | 6/6 |
+| Review required | `20261207T031705767Z-0001` | 19.70 s | 60,660 | 482 | 6/6 |
+
+Both produced the same one-line diff, replacing `n + 1` with `n * 2`. Claude approved the first draft with zero findings. Its review took 2.81 s and used 4,955 input and 158 output tokens. The writers took 22.14 s and 16.08 s respectively. Wall times exclude manual Apply and the hidden check. Codex returned no dollar figure. This single synthetic pair establishes the measurement procedure; representative real changes and repeated trials are still needed to estimate the benefit of review.
+
 ## One writer repair · 2026-12-06
 
 On reviewed edits, a reviewer rejection returns the findings to the original writer in its isolated checkout once. The revised candidate is frozen against the original base and independently verified again. Apply uses the final candidate digest. The Desk retains the initial verdict and check alongside the revision.
+
+In the unsigned Apple Silicon build at `52c6d45`, run `20261207T004859768Z-0000` exercised one repair with live Codex and Claude CLIs. Fixture instructions deliberately seeded a sign error in Codex's first draft. Claude identified the negative-input bug and the selected Node check exited 1. Codex revised the patch once, Claude approved it, and the same check passed. The Desk displayed both digests. Apply refused draft `60489b9b4a8f` with HTTP 409. After preview and Apply, the destination exactly matched revision `26d55588f4f1`, its test passed, and its index stayed clean.
 
 ## Parallel candidate check and review · 2026-12-06
 
