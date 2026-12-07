@@ -74,7 +74,7 @@ import { modelCaller } from "./coordinator.js";
 import { extractNotes, projectContext, seedChatMemory } from "./chat-memory.js";
 import { withCandidateWorkspace } from "./candidate-workspace.js";
 import { untilAborted } from "./deadline.js";
-import { reviewPatch } from "./patch-review.js";
+import { patchDigest, reviewPatch } from "./patch-review.js";
 import { runHook } from "./hooks.js";
 
 export interface HarnessExecutorOptions {
@@ -157,6 +157,7 @@ export function createHarnessExecutor(
     let leadStartMs: number | undefined;
     const skippedHelpers: NonNullable<RunResultSummary["skippedHelpers"]> = [];
     let answer = "";
+    let writerBrief: string | undefined;
     // Asked once, before the first step. A cap that arrives mid-run routes the
     // next run rather than this one — re-polling between every cue would spawn
     // a CLI per step to answer a question whose answer moves on the scale of
@@ -620,6 +621,7 @@ export function createHarnessExecutor(
           break;
         }
 
+        if (chat?.review?.delivery === "manual") writerBrief = brief;
         const stepStarted = Date.now();
         if (chat?.submittedAt)
           leadStartMs = Math.max(0, stepStarted - Date.parse(chat.submittedAt));
@@ -726,17 +728,6 @@ export function createHarnessExecutor(
       thrown = failure;
     }
 
-    // The run-level diff, computed once over the run's workspace after every
-    // Station has finished. A harness may also return one — the README's
-    // example does — but with several Stations each would report only its own
-    // slice, and what a reviewer needs is the diff of the whole run.
-    //
-    // Computed before the failure throw below, deliberately: a run that failed
-    // halfway usually did write something first, and that partial work is the
-    // most useful thing on the page when you are working out what went wrong.
-    const diff = await runDiff(ctx, stations, lastResult, env, writes);
-    if (diff) ctx.recordDiff(diff.patch);
-
     // The "after" half, on every path a run can end by — a failed or stopped
     // run's partial mess is the one most worth undoing. Best effort and short
     // once aborted, for the shutdown reason `runDiff` gives.
@@ -745,88 +736,181 @@ export function createHarnessExecutor(
       reason: "The writer did not finish with a verifiable Git candidate.",
     };
     if (before !== null && workspace !== undefined) {
-      const timeoutMs = ctx.signal.aborted ? 10_000 : 60_000;
-      const after = await snapshotWorkspace({ cwd: workspace, timeoutMs });
-      const own =
-        after === null
-          ? null
-          : await diffSnapshots({ cwd: workspace, before, after, timeoutMs });
-      // An empty patch is still recorded: "this run changed nothing" is a
-      // different answer from "this run predates rewind", and a client
-      // deciding whether to offer the button should be able to tell them
-      // apart.
-      if (own !== null) ctx.recordRewind(own);
+      const freeze = async () => {
+        const timeoutMs = ctx.signal.aborted ? 10_000 : 60_000;
+        const tree = await snapshotWorkspace({ cwd: workspace, timeoutMs });
+        if (tree === null) return null;
+        const patch = await diffSnapshots({
+          cwd: workspace,
+          before,
+          after: tree,
+          timeoutMs,
+        });
+        if (patch === null) return null;
+        ctx.recordRewind(patch);
+        return { tree, patch };
+      };
+      const draft = await freeze();
       if (
         chat?.review &&
-        own !== null &&
-        after !== null &&
+        draft &&
         status === "done" &&
         thrown === null &&
         !ctx.signal.aborted
       ) {
-        review = await reviewPatch({
-          ...(chat.review.delivery === "manual" &&
-            lead && { writer: lead.station }),
-          request: chat.review,
-          cwd: workspace,
-          before,
-          tree: after,
-          patch: own,
-          prompt: ctx.run.prompt,
-          runId: ctx.run.id,
-          signal: ctx.signal,
-          maxBytes: maxBriefBytes,
-          onProgress: (review) =>
-            ctx.emit({
-              t: "patch-review",
-              review,
-              at: new Date().toISOString(),
-              runId: ctx.run.id,
-            }),
-          onLine: (line) =>
-            ctx.emit({
-              t: "text",
-              stationId: "hook:" + chat.review?.check?.name,
-              chunk: line + "\n",
-              at: new Date().toISOString(),
-              runId: ctx.run.id,
-            }),
-          review: async (station, brief) => {
-            const harness = options.registry.get(station.harness);
-            if (
-              !harness ||
-              capped.includes(station.harness) ||
-              harness.vendor ===
-                (lead && options.registry.get(lead.station.harness)?.vendor)
-            )
-              throw Error("The independent reviewer is unavailable.");
-            const began = Date.now();
-            const out = await runStation(
-              ctx,
-              harness,
-              station,
-              env,
-              brief,
-              true,
-            );
-            addCost(cost, out.result.cost);
-            stationCosts.push({
-              stationId: station.id,
-              harness: harness.id,
-              vendor: harness.vendor,
-              cost: out.result.cost ?? { ...ZERO_COST },
-              durationMs: Date.now() - began,
-            });
-            if (out.status !== "done" || out.observedWrite)
+        const request = chat.review;
+        let reviewerReply = "";
+        const publish = (evidence: PatchReview) =>
+          ctx.emit({
+            t: "patch-review",
+            review: evidence,
+            at: new Date().toISOString(),
+            runId: ctx.run.id,
+          });
+        const runReviewStation = async (
+          station: Station,
+          harness: Harness,
+          brief: string,
+          patchOnly: boolean,
+        ) => {
+          const began = Date.now();
+          const out = await runStation(
+            ctx,
+            harness,
+            station,
+            env,
+            brief,
+            patchOnly,
+          );
+          addCost(cost, out.result.cost);
+          stationCosts.push({
+            stationId: station.id,
+            harness: harness.id,
+            vendor: harness.vendor,
+            cost: out.result.cost ?? { ...ZERO_COST },
+            durationMs: Date.now() - began,
+          });
+          return out;
+        };
+        const verify = (
+          candidate: typeof draft,
+          initialAttempt?: PatchReview,
+        ) =>
+          reviewPatch({
+            ...(request.delivery === "manual" &&
+              lead && { writer: lead.station }),
+            request,
+            cwd: workspace,
+            before,
+            ...candidate,
+            prompt: ctx.run.prompt,
+            runId: ctx.run.id,
+            signal: ctx.signal,
+            maxBytes: maxBriefBytes,
+            onProgress: (evidence) =>
+              publish(
+                initialAttempt ? { ...evidence, initialAttempt } : evidence,
+              ),
+            onLine: (line) =>
+              ctx.emit({
+                t: "text",
+                stationId: "hook:" + chat.review?.check?.name,
+                chunk: line + "\n",
+                at: new Date().toISOString(),
+                runId: ctx.run.id,
+              }),
+            review: async (station, brief) => {
+              const harness = options.registry.get(station.harness);
+              if (
+                !harness ||
+                capped.includes(station.harness) ||
+                harness.vendor ===
+                  (lead && options.registry.get(lead.station.harness)?.vendor)
+              )
+                throw Error("The independent reviewer is unavailable.");
+              const out = await runReviewStation(station, harness, brief, true);
+              if (out.status !== "done" || out.observedWrite)
+                throw Error(
+                  out.result.error ??
+                    "The read-only reviewer did not finish successfully.",
+                );
+              reviewerReply = out.transcript;
+              return out.transcript;
+            },
+          });
+        review = await verify(draft);
+        if (
+          request.delivery === "manual" &&
+          lead &&
+          writerBrief !== undefined &&
+          review.reviewerDecision === "fail" &&
+          !ctx.signal.aborted
+        ) {
+          const initialAttempt = review;
+          review = {
+            initialAttempt,
+            decision: "abstain",
+            reason: "The writer is addressing the reviewer's findings.",
+          };
+          publish(review);
+          // The second diff must include the first draft's surviving edits:
+          // Apply always targets the original destination snapshot.
+          const feedback = initialAttempt.findings?.length
+            ? JSON.stringify(initialAttempt.findings)
+            : reviewerReply.trim();
+          const brief = [
+            writerBrief,
+            "Revise your existing patch in this workspace to address the reviewer's feedback within the original request. This is the single repair attempt.",
+            feedback,
+          ].join("\n\n");
+          let failure: string | undefined;
+          try {
+            const bytes = utf8Bytes(brief);
+            if (bytes > maxBriefBytes)
               throw Error(
-                out.result.error ??
-                  "The read-only reviewer did not finish successfully.",
+                overBudget(lead.station.id, brief, bytes, maxBriefBytes),
               );
-            return out.transcript;
-          },
-        });
+            ctx.signal.throwIfAborted();
+            const harness = options.registry.get(lead.station.harness);
+            if (!harness) throw Error("The original writer is unavailable.");
+            const out = await runReviewStation(
+              lead.station,
+              harness,
+              brief,
+              false,
+            );
+            lastResult = out.result;
+            if (out.transcript) answer = out.transcript.slice(-24000);
+            if (out.status !== "done")
+              failure = out.error ?? "The writer did not finish the repair.";
+          } catch (e) {
+            failure = e instanceof Error ? e.message : String(e);
+          }
+          const revised = await freeze();
+          if (revised)
+            review.candidate = {
+              before,
+              tree: revised.tree,
+              sha256: patchDigest(revised.patch),
+            };
+          if (failure) review.reason = failure;
+          else if (!revised)
+            review.reason = "Could not capture the repaired patch.";
+          else if (revised.tree === draft.tree)
+            review.reason = "The writer left the rejected patch unchanged.";
+          else if (ctx.signal.aborted)
+            review.reason = "The repair was stopped.";
+          else
+            review = {
+              ...(await verify(revised, initialAttempt)),
+              initialAttempt,
+            };
+        }
       }
     }
+
+    const diff = await runDiff(ctx, stations, lastResult, env, writes);
+    if (diff) ctx.recordDiff(diff.patch);
 
     // Re-thrown unchanged so the queue's `isAbort` still sees an `AbortError`
     // and lands the run as `stopped` rather than `failed`.

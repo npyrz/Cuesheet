@@ -109,6 +109,7 @@ describe("agent stream", () => {
   it("reads the agent's state from its own finish, then the run's", () => {
     expect(agentState(stream, run("running"))).toBe("done");
     expect(agentState(stream.slice(0, 3), run("running"))).toBe("running");
+    expect(agentState([...stream, stream[0]!], run("running"))).toBe("running");
     expect(agentState([], run("queued"))).toBe("queued");
     expect(agentState(stream.slice(0, 3), run("stopped"))).toBe("stopped");
   });

@@ -342,15 +342,19 @@ export interface ChatTurn {
   gpuLayers?: number;
 }
 
-export interface PatchReview {
+export interface PatchReviewAttempt {
   /** Independent verdict, including when a failed check holds the candidate. */
   reviewerDecision?: VerdictDecision;
-  destination?: { ref: string | null; head: string | null };
   candidate?: { before: string; tree: string; sha256: string };
   decision: VerdictDecision;
   reason?: string;
   findings?: Finding[];
   check?: HookReport;
+}
+
+export interface PatchReview extends PatchReviewAttempt {
+  initialAttempt?: PatchReviewAttempt;
+  destination?: { ref: string | null; head: string | null };
 }
 
 export interface RunResultSummary {

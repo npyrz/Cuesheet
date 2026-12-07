@@ -1,5 +1,9 @@
 # Cuesheet — Foundation Build Plan
 
+## One writer repair · 2026-12-06
+
+On reviewed edits, a reviewer rejection returns the findings to the original writer in its isolated checkout once. The revised candidate is frozen against the original base and independently verified again. Apply uses the final candidate digest. The Desk retains the initial verdict and check alongside the revision.
+
 ## Parallel candidate check and review · 2026-12-06
 
 After validating the writer's candidate, the daemon starts the selected hook and independent review concurrently. The hook gets the materialized checkout and the reviewer gets the immutable patch in a separate directory. Each completion publishes evidence with the same patch digest to the Desk and event log. The final record preserves the reviewer verdict even when a failed or tree-changing check holds the turn. Apply still requires a completed, passing run and the matching candidate hash.

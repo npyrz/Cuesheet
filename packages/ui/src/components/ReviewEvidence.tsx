@@ -64,6 +64,8 @@ export function ReviewEvidence({
     };
   }, [url, sha, live, active, revision]);
   if (!review) return null;
+  const initial = review.initialAttempt;
+  const repairing = live && !!initial && !sha;
   const reviewer = run.chat?.review?.reviewer;
   const check = run.chat?.review?.check;
   return (
@@ -71,7 +73,9 @@ export function ReviewEvidence({
       <strong>
         Patch review ·{" "}
         {live
-          ? "Verification in progress"
+          ? repairing
+            ? "Writer is addressing findings"
+            : "Verification in progress"
           : review.decision === "pass"
             ? "Passed"
             : review.decision === "fail"
@@ -80,17 +84,39 @@ export function ReviewEvidence({
                 ? "Check failed"
                 : "Incomplete"}
       </strong>
+      {initial && (
+        <div>
+          <strong>Initial patch</strong>{" "}
+          <code title={initial.candidate?.sha256}>
+            {initial.candidate?.sha256.slice(0, 12)}
+          </code>
+          <p>
+            Reviewer · {reviewer?.id} · {initial.reviewerDecision}
+          </p>
+          {initial.check && (
+            <p>
+              Check · {initial.check.hook} · {initial.check.outcome}
+            </p>
+          )}
+          {initial.findings?.map((f, i) => (
+            <p key={i}>
+              {f.severity} · {f.summary}
+            </p>
+          ))}
+          <strong>Revised patch</strong>
+        </div>
+      )}
       {reviewer && (
         <p>
           Reviewer · {reviewer.id}
           {reviewer.model && " · " + reviewer.model}
-          {(live || review.reviewerDecision) &&
+          {((live && !repairing) || review.reviewerDecision) &&
             " · " + (review.reviewerDecision ?? "running")}
         </p>
       )}
       <p>
         {check
-          ? `Check · ${check.name} · ${review.check?.outcome ?? (live ? "running" : "not run")}`
+          ? `Check · ${check.name} · ${review.check?.outcome ?? (live && !repairing ? "running" : "not run")}`
           : "No check requested"}
       </p>
       {review.findings?.map((f, i) => (
@@ -98,7 +124,7 @@ export function ReviewEvidence({
           {f.severity} · {f.summary}
         </p>
       ))}
-      {live && review.reason && <p role="status">{review.reason}</p>}
+      {!repairing && review.reason && <p role="status">{review.reason}</p>}
       {live && sha && (
         <p>
           Candidate <code title={sha}>{sha.slice(0, 12)}</code>

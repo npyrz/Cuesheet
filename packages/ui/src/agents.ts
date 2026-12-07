@@ -451,9 +451,11 @@ export function agentLines(
 
 export function agentState(events: readonly RunEvent[], run: Run): AgentState {
   const finished = events.findLast(
-    (e) => e.t === "tool" && e.name === "agent.finished",
+    (e) =>
+      e.t === "tool" &&
+      (e.name === "agent.finished" || e.name === "agent.started"),
   );
-  if (finished && finished.t === "tool") {
+  if (finished?.t === "tool" && finished.name === "agent.finished") {
     const status = (finished.input as { status?: string } | undefined)?.status;
     return status === "failed" || status === "stopped" || status === "skipped"
       ? status

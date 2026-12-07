@@ -300,6 +300,8 @@ describe("project chat", () => {
       );
       const calls: RunContext[] = [];
       let decision = "pass";
+      let repairText = false;
+      let acceptRepair = false;
       let releaseReviewer!: () => void;
       const reviewerGate = new Promise<void>((resolve) => {
         releaseReviewer = resolve;
@@ -318,9 +320,21 @@ describe("project chat", () => {
               "# edit.txt is part of the candidate\n",
             );
             await writeFile(join(ctx.workspace.path, "edit.txt"), "candidate");
+            if (repairText && ctx.brief.includes("single repair attempt"))
+              await writeFile(
+                join(ctx.workspace.path, "edge.txt"),
+                "edge case fixed",
+              );
           } else {
             await reviewerGate;
-            ctx.emit({ t: "text", chunk: "VERDICT: " + decision });
+            ctx.emit({
+              t: "text",
+              chunk:
+                "Handle the edge case\nVERDICT: " +
+                (acceptRepair && ctx.brief.includes("+edge case fixed")
+                  ? "pass"
+                  : decision),
+            });
           }
           return { status: "done" };
         },
@@ -513,13 +527,15 @@ describe("project chat", () => {
         const rejectedPath = base + "/runs/" + rejected.id;
         const held = (await d.app.inject(rejectedPath)).json().run as Run;
         expect(held.status).toBe("held");
-        expect(held.result?.review).toMatchObject({
+        expect(
+          reviewFirst
+            ? held.result?.review?.initialAttempt
+            : held.result?.review,
+        ).toMatchObject({
           reviewerDecision: decision,
           check: { outcome: reviewFirst ? "ok" : "failed" },
         });
-        expect(held.error).toMatch(
-          reviewFirst ? /reviewer requested changes/ : /reject/,
-        );
+        expect(held.error).toMatch(reviewFirst ? /unchanged/ : /reject/);
         expect(
           (
             await d.app.inject({
@@ -531,6 +547,45 @@ describe("project chat", () => {
         ).toBe(409);
         expect(await readFile(join(root, "edit.txt"), "utf8")).toBe(
           "after apply",
+        );
+        const start = calls.length;
+        decision = "fail";
+        repairText = true;
+        acceptRepair = reviewFirst;
+        const next = (await post({ reviewCheck: "verify" })).json<Run>();
+        await d.defaultProject!.queue.idle();
+        const path = base + "/runs/" + next.id;
+        const repaired = (await d.app.inject(path)).json().run as Run;
+        expect(calls.slice(start)).toHaveLength(4);
+        expect(calls[start + 2]?.workspace.path).toBe(
+          calls[start]?.workspace.path,
+        );
+        expect(calls[start + 2]?.brief).toContain("Handle the edge case");
+        const evidence = repaired.result!.review!;
+        expect(evidence.initialAttempt).toMatchObject({
+          reviewerDecision: "fail",
+          check: { outcome: "ok" },
+        });
+        expect(evidence).toMatchObject({
+          reviewerDecision: reviewFirst ? "pass" : "fail",
+          check: { outcome: "ok" },
+        });
+        expect(repaired.status).toBe(reviewFirst ? "done" : "held");
+        const old = evidence.initialAttempt!.candidate!.sha256;
+        const current = evidence.candidate!.sha256;
+        expect(current).not.toBe(old);
+        expect(await readFile(join(root, "edit.txt"), "utf8")).toBe(
+          "after apply",
+        );
+        const applyRevision = (sha256: string) =>
+          d.app.inject({
+            method: "POST",
+            url: path + "/apply",
+            payload: { sha256 },
+          });
+        expect((await applyRevision(old)).statusCode).toBe(409);
+        expect((await applyRevision(current)).statusCode).toBe(
+          reviewFirst ? 200 : 409,
         );
       } finally {
         releaseReviewer();
