@@ -34,6 +34,7 @@ export interface LaunchSurfaceProps {
   onForget: (id: string) => void;
   onRetry: () => void;
   error?: string | null;
+  onProfile?: () => void;
   onUpdates?: () => void;
   onDiagnostics?: () => void;
 }
@@ -46,6 +47,7 @@ export function LaunchSurface({
   onForget,
   onRetry,
   error,
+  onProfile,
   onUpdates,
   onDiagnostics,
 }: LaunchSurfaceProps): React.JSX.Element {
@@ -162,6 +164,11 @@ export function LaunchSurface({
           </form>
         )}
 
+        {onProfile && (
+          <button type="button" className="ghost" onClick={onProfile}>
+            Settings
+          </button>
+        )}
         {onUpdates && (
           <button type="button" className="ghost" onClick={onUpdates}>
             Check for updates

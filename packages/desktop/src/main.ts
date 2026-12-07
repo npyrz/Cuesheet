@@ -131,6 +131,7 @@ async function connectDaemon(): Promise<DaemonConnection> {
   const {
     startDaemon,
     harnessRuntime,
+    configureUserOllama,
     PortInUseError,
     findRunningDaemon,
     createDiagnostics,
@@ -149,6 +150,7 @@ async function connectDaemon(): Promise<DaemonConnection> {
       dirname: __dirname,
       resourcesPath: process.resourcesPath,
     });
+    await configureUserOllama();
     const handle = await startDaemon({
       ...harnessRuntime(),
       diagnostics,

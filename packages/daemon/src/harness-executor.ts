@@ -71,6 +71,7 @@ import type { ExecutionContext, RunExecutor } from "./executor.js";
 import { ZERO_COST } from "./executor.js";
 import { renderProjection } from "./projections.js";
 import { modelCaller } from "./coordinator.js";
+import { userProfileStore } from "./user-profile.js";
 import { extractNotes, projectContext, seedChatMemory } from "./chat-memory.js";
 import { withCandidateWorkspace } from "./candidate-workspace.js";
 import { untilAborted } from "./deadline.js";
@@ -143,7 +144,12 @@ export function createHarnessExecutor(
     const context =
       chat && projectRoot ? await projectContext(projectRoot) : null;
     const notes = context?.text ?? "";
+    const personal = chat
+      ? (await userProfileStore(env).read()).profile
+      : undefined;
     const conversation = [
+      personal?.personalMemory &&
+        "# Personal chat memory\n" + personal.personalMemory,
       notes &&
         (context?.sources[0] === "CUESHEET.md"
           ? "# CUESHEET.md (project memory)\n" + notes

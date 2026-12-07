@@ -670,3 +670,16 @@ export interface HarnessProbe {
   /** Why the probe failed, when it did. */
   error?: string;
 }
+
+export interface UserProfile {
+  version: 1;
+  displayName: string;
+  personalMemory: string;
+  devices: {
+    id: string;
+    name: string;
+    role: "personal" | "compute" | "hybrid";
+    ollamaUrl: string;
+  }[];
+  ollamaDeviceId: string | null;
+}

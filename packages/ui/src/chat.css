@@ -2896,3 +2896,23 @@
   overflow: auto;
   white-space: pre;
 }
+
+.user-profile fieldset,
+.user-profile label {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.user-profile fieldset {
+  margin: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+}
+.user-profile textarea {
+  min-height: 5rem;
+  resize: vertical;
+}
+.user-profile code,
+.user-profile small {
+  overflow-wrap: anywhere;
+}

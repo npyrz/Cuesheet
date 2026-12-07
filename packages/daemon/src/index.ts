@@ -206,3 +206,5 @@ export {
   scriptSymbols,
 } from "./repomap.js";
 export type { RepoMapper, RepoMapperOptions } from "./repomap.js";
+
+export { configureUserOllama } from "./user-profile.js";

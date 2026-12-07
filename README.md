@@ -31,6 +31,7 @@ The current source is building toward `v0.5.0-beta`; it is not a beta release ye
 | Limits and cost | Usage reporting, pre-run refusal, role-safe fallback routing, and the project ledger work |
 | Context cost | Read-only CLI audit estimates declared context per file, Station, cuesheet and run count, including projection size and observed ledger-based prices |
 | Repo map | Optional stable source/export map in generated context; [two paired real-Claude fixture tasks](docs/experiments/repo-map-2026-10-05/README.md) each saved one discovery call before the first edit |
+| User profiles and devices | Personal memory and device roles live in a per-user file. A selected Ollama worker serves inference. Hybrid workers use the Windows interactive session’s idle time and overnight window. |
 | Commons | Git-backed facts, approval inbox, projections, MCP recall, and operator-owned remote sync work |
 | CLI | The `cuesheet` command registers projects and controls runs through the daemon API |
 | Upgrades | Five historical published releases have captured profiles, including SQLite/WAL history; ten later published builds still need captures as of 2026-10-06. Config, registry and run store are versioned; incompatible file-backend selection refuses before hiding SQLite history |
@@ -64,6 +65,26 @@ The sidebar holds **New thread**, **Changes** (the git view), shared memory, thi
 - **Attachments:** **+ attach**, drag and drop, or paste a screenshot into the composer (up to 8 files, 25 MB each). Files are stored in the project under `.cuesheet/uploads/`, which ignores itself in Git, and each agent's brief lists their paths, so an agent has to read the file itself. Upload storage and validation are unit-tested, and none of it has been run in the app; whether each provider actually reads an attached image or PDF has not been run live, and local Ollama models have no file-reading tool. A seat whose `paths` leash excludes `.cuesheet/uploads/**`, or whose workspace is a subfolder of the project, may be unable to read them. Uploads are not deleted automatically.
 - **Plan usage** shows subscription windows and reset information when providers report them. Claude Code's headless runs report only a status ("not blocked", with a reset time), never a percentage. To show its five-hour, seven-day and spend percentages, [relay its status line](#show-claude-code-plan-usage). The relay and its parser have unit tests that have not been run yet, and it has not been run against a live Claude Code session.
 - **Device GPU profile** saves a mode for this PC. Balanced and performance estimate offload for each model using free NVIDIA VRAM, model size and layer count. Auto uses Ollama placement, CPU requests zero layers, and Custom accepts a layer count. Utilization varies during inference.
+
+## Your profile and devices
+
+Open **Settings → User profile and devices** from the launch screen or a project. The desktop and standalone daemon create `~/.cuesheet/settings.json` for the current OS user (`%USERPROFILE%\.cuesheet\settings.json` on Windows). It holds the profile name, personal chat memory, device list and preferred Ollama worker. Personal memory goes to chat leads and helpers across projects. Put project-specific conventions in the project's Shared memory editor. Approved Commons facts have their own Git push/pull sync. Chat history, project paths and provider sign-ins live on the installation that owns them.
+
+| Device | Role | How to use it |
+|---|---|---|
+| Mac laptop | Personal client | Run the Desk and your signed-in provider CLIs. Select the machine that should receive Ollama prompts. |
+| Spare Windows laptop | Dedicated compute and storage | Keep it awake on AC, store models locally, and host your private settings folder or Commons Git remote. Its worker accepts inference while running. |
+| Windows GPU PC | Hybrid workstation | Run the worker in your interactive Windows session. It accepts requests from 10 p.m. to 7 a.m. local time after 15 minutes without keyboard or mouse input. It rechecks during requests every 15 seconds. |
+
+**Share one profile.** On the storage machine, create a private folder accessible only to your OS accounts, for example through an SMB share on your tailnet. Mount that same folder on the Mac and Windows machines. Set `CUESHEET_PROFILE_DIR` for the app and worker processes to each machine's absolute path to that folder. Move your existing `settings.json` there or start a new profile. Launch Cuesheet after the share is mounted. Every save updates the same file. If two devices edit an older version, the second save asks you to reload. The share must support exclusive file creation and atomic rename. If a machine crashes during a save, check that all writers have stopped before removing a leftover `settings.json.lock`.
+
+**Connect a worker.**
+
+1. Install Ollama and pull the models you want on each compute machine. In Settings, add the three devices, choose their roles, and save. Copy each worker's displayed ID. With separate profile files, the worker machine needs a copy containing the same device ID.
+2. On the worker, build this checkout with Node 22 or later using `npm install` and `npm run build`. Start Ollama on its default loopback port 11434. Run `node packages/daemon/dist/ollama-worker.js DEVICE_ID` from the checkout. For unattended Windows startup, use a logon task running as your user. Start the hybrid worker in the session whose input should suspend inference.
+3. On each worker, run `tailscale serve --bg http://127.0.0.1:11435`. Restrict access to the worker's HTTPS port to your own clients using tailnet grants. Enter the HTTPS address printed by Serve in that device's **Ollama address** field. The worker forwards model discovery and inference to Ollama over loopback. Install and remove models on the worker itself. [Tailscale Serve](https://tailscale.com/docs/reference/tailscale-cli/serve) · [Ollama networking](https://docs.ollama.com/faq)
+4. On the Mac, select the **Ollama device on next daemon start**, save, and restart the daemon (quit and reopen the app for the embedded daemon). An existing `OLLAMA_HOST` environment setting takes precedence. Settings displays the active address. Pin an installed Ollama model in Solo to run there. Switch to the hybrid PC for overnight GPU work. The worker returns unavailable outside its serving window, and a personal device always declines compute.
+
 
 ## Why Cuesheet
 

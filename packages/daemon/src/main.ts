@@ -15,6 +15,7 @@ import { hostEnv } from "@cuesheet/core";
 import { createDiagnostics } from "./diagnostics.js";
 import { startDaemon } from "./server.js";
 import { PortInUseError } from "./lockfile.js";
+import { configureUserOllama } from "./user-profile.js";
 import { harnessRuntime } from "./runtime.js";
 
 async function main(): Promise<void> {
@@ -30,6 +31,7 @@ async function main(): Promise<void> {
         "../../..",
       ),
     });
+    await configureUserOllama();
     handle = await startDaemon({
       diagnostics,
       updates,

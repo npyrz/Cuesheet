@@ -12,6 +12,7 @@ import {
 import Fastify, { type FastifyInstance } from "fastify";
 import { providerTools } from "./provider-routes.js";
 import { modelCaller, type AskModel } from "./coordinator.js";
+import { registerUserProfile } from "./user-profile.js";
 import { registerChatRoutes } from "./chat-routes.js";
 import { registerGitRoutes } from "./git-routes.js";
 import { registerUploadRoutes } from "./uploads.js";
@@ -935,6 +936,7 @@ function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
     runtimes,
   } = deps;
 
+  registerUserProfile(app, env);
   deps.providers.register(app);
   registerChatRoutes(
     app,

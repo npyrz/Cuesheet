@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { ListedProject } from "@cuesheet/core";
 import { bridge } from "./api/base.js";
 import { ChatDesk } from "./components/ChatDesk.js";
+import { UserSettings } from "./components/UserSettings.js";
 import { ProviderSettings } from "./components/ProviderSettings.js";
 import { LaunchSurface } from "./components/LaunchSurface.js";
 import { MemoryInbox } from "./components/MemoryInbox.js";
@@ -15,9 +16,9 @@ import { LOADING, READY } from "./surface.js";
 
 export function App() {
   const desk = useDesk();
-  const [utility, setUtility] = useState<"updates" | "diagnostics" | null>(
-    null,
-  );
+  const [utility, setUtility] = useState<
+    "updates" | "diagnostics" | "profile" | null
+  >(null);
   const close = () => setUtility(null);
   return (
     <div className="desk">
@@ -57,9 +58,15 @@ export function App() {
           onForget={(id) => void desk.forget(id)}
           onRetry={desk.retry}
           error={desk.state.error}
+          onProfile={() => setUtility("profile")}
           onUpdates={() => setUtility("updates")}
           onDiagnostics={() => setUtility("diagnostics")}
         />
+      )}
+      {utility === "profile" && (
+        <Dialog title="Settings" close={close}>
+          <UserSettings />
+        </Dialog>
       )}
       {utility === "updates" && <UpdatesPanel onClose={close} />}
       {utility === "diagnostics" && <DiagnosticsPanel onClose={close} />}
@@ -89,8 +96,9 @@ function Workspace({
         onMemory={() => setPanel("inbox")}
       />
       {panel === "settings" && (
-        <Dialog title="Project settings" close={close}>
+        <Dialog title="Settings" close={close}>
           <p>{project.root}</p>
+          <UserSettings />
           <ProviderSettings desk={desk} />
           <h3>Desktop</h3>
           <button

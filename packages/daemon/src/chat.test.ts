@@ -61,6 +61,19 @@ describe("project chat", () => {
       const post = (payload: Record<string, unknown>) =>
         d.app.inject({ method: "POST", url: base + "/chat-turns", payload });
       try {
+        const prefs = (await d.app.inject("/user/settings")).json();
+        const saved = await d.app.inject({
+          method: "PUT",
+          url: "/user/settings",
+          payload: {
+            revision: prefs.revision,
+            profile: {
+              ...prefs.profile,
+              personalMemory: "Prefer metric units.",
+            },
+          },
+        });
+        expect(saved.statusCode).toBe(200);
         const first = await post({
           prompt: "Refactor the project",
           gpuLayers: 4,
@@ -69,6 +82,9 @@ describe("project chat", () => {
         const r = first.json<Run>();
         await d.defaultProject!.queue.idle();
         expect(calls).toHaveLength(3);
+        expect(
+          calls.every((c) => c.brief.includes("Prefer metric units.")),
+        ).toBe(true);
         expect(
           calls.every((c) => c.brief.includes("Project color is plum.")),
         ).toBe(true);
