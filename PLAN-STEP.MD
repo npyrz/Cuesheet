@@ -1,5 +1,13 @@
 # Cuesheet — Foundation Build Plan
 
+## User profiles and three-device setup
+
+- [x] Verify per-user settings and personal chat memory in the packaged Mac app. Run `20261207T053604242Z-0000` used a dedicated worker on the same Mac and answered from saved memory after restart.
+- [x] Verify the Mac can reach the spare laptop's Ollama worker and mount its private SMB share through Tailscale. On December 7 the Mac read back its profile from the share and two Cuesheet store instances exercised a successful save and rejected a stale save in an isolated folder on that mount.
+- [ ] On the Windows GPU PC, open the same private settings folder, read the Mac-saved profile, and configure Cuesheet to use it.
+- [ ] Connect both Windows workers through Tailscale. From the Mac personal client, select each worker and run an installed Ollama model. Confirm that taking the selected worker offline makes that request unavailable.
+- [ ] Verify hybrid mode on the physical Windows GPU PC. Check that it serves after 15 minutes idle between 10 p.m. and 7 a.m. local time, declines daytime work, and interrupts a running generation when keyboard or mouse input resumes.
+
 ## Paired Solo and Review required benchmark · 2026-12-06
 
 One paired fixture trial used the packaged Apple Silicon build at `52c6d45`. Solo ran first. Each arm started a new chat in a fresh clone of `8e8a0319c2011f03f017c5c4dca07e27de4184f3`, pinned the Codex writer to `gpt-6-astra` at low effort, and received the same prompt: “Fix the double function in math.cjs so it returns twice its numeric input. Change only that file.” No instructions seeded a first-draft defect. No project hook was selected. The independent Node check ran outside both chats on the delivered files, after manual Apply for the reviewed arm. It checked negative integers and fractions, signed zero, positive zero, a positive fraction and a positive integer. The baseline failed that check.
