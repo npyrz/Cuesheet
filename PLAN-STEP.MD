@@ -4,9 +4,15 @@
 
 - [x] Verify per-user settings and personal chat memory in the packaged Mac app. Run `20261207T053604242Z-0000` used a dedicated worker on the same Mac and answered from saved memory after restart.
 - [x] Verify the Mac can reach the spare laptop's Ollama worker and mount its private SMB share through Tailscale. On December 7 the Mac read back its profile from the share and two Cuesheet store instances exercised a successful save and rejected a stale save in an isolated folder on that mount.
-- [ ] On the Windows GPU PC, open the same private settings folder, read the Mac-saved profile, and configure Cuesheet to use it.
+- [x] Configure the GPU PC to use the shared profile (operator confirmed). The Mac read back its hybrid registration from the SMB share on December 7.
 - [ ] Connect both Windows workers through Tailscale. From the Mac personal client, select each worker and run an installed Ollama model. Confirm that taking the selected worker offline makes that request unavailable.
-- [ ] Verify hybrid mode on the physical Windows GPU PC. Check that it serves after 15 minutes idle between 10 p.m. and 7 a.m. local time, declines daytime work, and interrupts a running generation when keyboard or mouse input resumes.
+- [ ] Verify hybrid mode on the physical Windows GPU PC. At 9 p.m. CST on December 7 the Mac reached its Tailscale HTTPS endpoint and received the worker’s expected HTTP 503 outside serving hours. Overnight admission after 15 idle minutes and interruption on keyboard or mouse input remain open.
+
+### Cross-device handoff from chat
+
+- [ ] **Transfer first:** From chat, pick a folder and paired destination. Copy only finalized files within approved folders, verify a manifest and checksums on arrival, keep the originals, and show a receipt. Retry interrupted transfers without duplicating or overwriting files.
+- [ ] **Run an approved job next:** Attach a named, pre-approved job to the verified batch. Keep it queued while the destination is off, resume without running a batch twice, and return status and the report to the originating chat. Honor destination permissions and availability rules; no unrestricted remote shell.
+- [ ] **First acceptance test:** Transfer a finished recorder batch from the spare laptop to the desktop and run the offline coverage check once. Prove it queues while the PC is offline, retries safely, and leaves the laptop recording. The manual checksum pilot passed; the in-chat flow is not implemented.
 
 ## Paired Solo and Review required benchmark · 2026-12-06
 
