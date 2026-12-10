@@ -11,6 +11,7 @@ import {
   type ChatHead,
 } from "../api/client.js";
 import { admit, formatSize, isImage, type Picked } from "../attachments.js";
+import { TransferPanel } from "./TransferPanel.js";
 import type { DeskApi } from "../store/useDesk.js";
 import { SharedMemory } from "./SharedMemory.js";
 import { PlanUsage } from "./ProviderSettings.js";
@@ -808,6 +809,9 @@ export function ChatDesk({ desk, project, onSettings, onMemory }: Props) {
                 }}
               >
                 {error && <p role="alert">{error}</p>}
+                {active && (
+                  <TransferPanel projectId={project.id} chatId={active} />
+                )}
                 {state.standbys
                   .filter((s) => s.runId === last?.id)
                   .map((s) => (

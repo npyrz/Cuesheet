@@ -32,6 +32,7 @@ The current source is building toward `v0.5.0-beta`; it is not a beta release ye
 | Context cost | Read-only CLI audit estimates declared context per file, Station, cuesheet and run count, including projection size and observed ledger-based prices |
 | Repo map | Optional stable source/export map in generated context; [two paired real-Claude fixture tasks](docs/experiments/repo-map-2026-10-05/README.md) each saved one discovery call before the first edit |
 | User profiles and devices | Personal memory and device roles live in a per-user file. A selected Ollama worker serves inference. Hybrid workers use the Windows interactive session’s idle time and overnight window. |
+| Cross-device transfer | From a chat, send a folder inside an approved folder to a paired device. Only finalized files are copied, each is checksum-verified on arrival, originals stay, and a retry neither duplicates nor overwrites. Tested over loopback between two isolated profiles on Windows; not yet run between two machines. |
 | Commons | Git-backed facts, approval inbox, projections, MCP recall, and operator-owned remote sync work |
 | CLI | The `cuesheet` command registers projects and controls runs through the daemon API |
 | Upgrades | Five historical published releases have captured profiles, including SQLite/WAL history; ten later published builds still need captures as of 2026-10-06. Config, registry and run store are versioned; incompatible file-backend selection refuses before hiding SQLite history |
@@ -85,6 +86,16 @@ Open **Settings → User profile and devices** from the launch screen or a proje
 3. On each worker, run `tailscale serve --bg http://127.0.0.1:11435`. Restrict access to the worker's HTTPS port to your own clients using tailnet grants. Enter the HTTPS address printed by Serve in that device's **Ollama address** field. The worker forwards model discovery and inference to Ollama over loopback. Install and remove models on the worker itself. [Tailscale Serve](https://tailscale.com/docs/reference/tailscale-cli/serve) · [Ollama networking](https://docs.ollama.com/faq)
 4. On the Mac, select the **Ollama device on next daemon start**, save, and restart the daemon (quit and reopen the app for the embedded daemon). An existing `OLLAMA_HOST` environment setting takes precedence. Settings displays the active address. Pin an installed Ollama model in Solo to run there. Switch to the hybrid PC for overnight GPU work. The worker returns unavailable outside its serving window, and a personal device always declines compute.
 
+
+## Send a folder to another device
+
+A chat can send a finished folder, such as a recorder batch, to a paired device and record a receipt in that chat. Settings for this live in `~/.cuesheet/transfer.json` on each machine, not in the shared profile: folder paths differ per device, and the pairing codes are secrets for exactly two machines.
+
+1. **On the destination**, open **Settings → Transfers**, set an **Inbox**, and click **Create pairing code**, naming the sending device. The code is shown once. Run `node packages/daemon/dist/transfer-receiver.js` (it listens on `127.0.0.1:11436`) and expose it privately with `tailscale serve --bg --https=8443 http://127.0.0.1:11436`. The receiver refuses browser requests, hosts other than loopback or `*.ts.net`, and any sender without a code minted here.
+2. **On the sender**, list the **Approved folders** it may send from, then pair the destination with its Serve address and the code.
+3. **In a chat**, click **⇪ Send folder**, choose the destination, browse to a folder inside an approved one, and send.
+
+A file counts as finalized when it has not changed for the quiet period (two minutes by default) and, on Windows, no other process holds it open without sharing write access. Links and junctions are never followed. Temporary names (`.part`, `.tmp`, `.crdownload`, `~$…`, dotfiles) are left behind, and the receipt reports what was left and why. The sender freezes a manifest of paths, sizes and SHA-256 checksums. The receiver stages each upload, rejects any that fail its checksum, and on commit places files into `<inbox>/<folder name>/` with exclusive creates. A file already there with the same checksum counts as present. A different file with the same name fails the transfer and is left untouched. A retry resends the frozen manifest and uploads only what the receiver still lacks. Sending the same folder again after it has grown copies only the new files. Receipts are kept in `<inbox>/.cuesheet-transfers/`. Originals are only ever read.
 
 ## Why Cuesheet
 

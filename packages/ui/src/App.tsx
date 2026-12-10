@@ -3,6 +3,7 @@ import type { ListedProject } from "@cuesheet/core";
 import { bridge } from "./api/base.js";
 import { ChatDesk } from "./components/ChatDesk.js";
 import { UserSettings } from "./components/UserSettings.js";
+import { TransferSettings } from "./components/TransferSettings.js";
 import { ProviderSettings } from "./components/ProviderSettings.js";
 import { LaunchSurface } from "./components/LaunchSurface.js";
 import { MemoryInbox } from "./components/MemoryInbox.js";
@@ -66,6 +67,7 @@ export function App() {
       {utility === "profile" && (
         <Dialog title="Settings" close={close}>
           <UserSettings />
+          <TransferSettings />
         </Dialog>
       )}
       {utility === "updates" && <UpdatesPanel onClose={close} />}
@@ -99,6 +101,7 @@ function Workspace({
         <Dialog title="Settings" close={close}>
           <p>{project.root}</p>
           <UserSettings />
+          <TransferSettings />
           <ProviderSettings desk={desk} />
           <h3>Desktop</h3>
           <button

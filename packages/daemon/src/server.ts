@@ -13,6 +13,7 @@ import Fastify, { type FastifyInstance } from "fastify";
 import { providerTools } from "./provider-routes.js";
 import { modelCaller, type AskModel } from "./coordinator.js";
 import { registerUserProfile } from "./user-profile.js";
+import { registerTransferRoutes } from "./transfer-routes.js";
 import { registerChatRoutes } from "./chat-routes.js";
 import { registerGitRoutes } from "./git-routes.js";
 import { registerUploadRoutes } from "./uploads.js";
@@ -950,6 +951,7 @@ function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
   );
   registerGitRoutes(app, runtimeFor, prober, deps.providers.layers);
   registerUploadRoutes(app, runtimeFor);
+  registerTransferRoutes(app, env, runtimeFor);
   registerTerminalRoutes(app, runtimeFor, deps.terminals);
   app.get("/health", async () => ({ ok: true, version: DAEMON_VERSION }));
 

@@ -8,7 +8,8 @@
   "types": "./dist/index.d.ts",
   "bin": {
     "cuesheetd": "./dist/main.js",
-    "cuesheet-worker": "./dist/ollama-worker.js"
+    "cuesheet-worker": "./dist/ollama-worker.js",
+    "cuesheet-receiver": "./dist/transfer-receiver.js"
   },
   "exports": {
     ".": {
@@ -21,7 +22,7 @@
     "grammars"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.build.json && node -e \"import('node:fs').then(m=>process.platform!=='win32'&&['dist/main.js','dist/ollama-worker.js'].forEach(f=>m.chmodSync(f,0o755)))\"",
+    "build": "tsc -p tsconfig.build.json && node -e \"import('node:fs').then(m=>process.platform!=='win32'&&['dist/main.js','dist/ollama-worker.js','dist/transfer-receiver.js'].forEach(f=>m.chmodSync(f,0o755)))\"",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "clean": "node -e \"import('node:fs').then(m=>m.rmSync('dist',{recursive:true,force:true}))\""
   },

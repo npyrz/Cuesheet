@@ -683,3 +683,69 @@ export interface UserProfile {
   }[];
   ollamaDeviceId: string | null;
 }
+
+/**
+ * One file in a cross-device transfer batch. `path` is relative to the batch
+ * folder and always uses `/`, so a manifest hashes the same on every OS.
+ */
+export interface TransferFile {
+  path: string;
+  size: number;
+  sha256: string;
+}
+
+/** What a sender promises and a receiver verifies, file by file. */
+export interface TransferManifest {
+  version: 1;
+  /** The source folder's own name; the destination folder is named after it. */
+  name: string;
+  files: TransferFile[];
+}
+
+/** Written by the receiver once every file in a batch is verified in place. */
+export interface TransferReceipt {
+  batchId: string;
+  /** Absolute path of the destination folder, on the destination machine. */
+  folder: string;
+  files: number;
+  bytes: number;
+  /** Files this batch wrote. The rest were already there with the same hash. */
+  placed: number;
+  alreadyPresent: number;
+  committedAt: string;
+}
+
+export interface TransferSkip {
+  path: string;
+  reason: "settling" | "locked" | "changed" | "temporary" | "link" | "name";
+}
+
+export interface TransferRecord {
+  id: string;
+  projectId: string;
+  chatId: string | null;
+  /** Absolute source folder on this machine. It is only ever read. */
+  folder: string;
+  destination: { id: string; name: string };
+  batchId: string;
+  manifest: TransferManifest;
+  /** Files left behind because they were not finalized at scan time. */
+  skipped: TransferSkip[];
+  status: "sending" | "verified" | "failed" | "interrupted";
+  attempts: number;
+  progress: { files: number; bytes: number };
+  error?: string;
+  receipt?: TransferReceipt;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** `GET /transfer/settings`. Tokens never leave the daemon. */
+export interface TransferSettingsView {
+  file: string;
+  sources: string[];
+  inbox: string | null;
+  settleSeconds: number;
+  destinations: { id: string; name: string; url: string }[];
+  pairings: { id: string; name: string; createdAt: string }[];
+}

@@ -884,6 +884,47 @@
 .chat-ask button {
   border-color: var(--line);
 }
+/* Cross-device transfers sent from this chat. */
+.transfer-panel {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-4);
+  margin-bottom: var(--space-4);
+}
+.transfer-receipt {
+  display: grid;
+  gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-4) var(--space-6);
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+}
+.transfer-receipt small {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.transfer-receipt[data-status="failed"],
+.transfer-receipt[data-status="interrupted"] {
+  border-color: color-mix(in srgb, var(--bad) 50%, transparent);
+}
+.transfer-receipt button {
+  justify-self: start;
+}
+.transfer-picker {
+  display: grid;
+  gap: var(--space-4);
+  width: 100%;
+}
+.transfer-folders {
+  display: grid;
+  gap: var(--space-2);
+  max-height: 14rem;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
 .compose-area > [role="alert"] {
   margin: 0 0 var(--space-4);
 }
