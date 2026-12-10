@@ -2,7 +2,11 @@
  * Words for transfer records. Kept apart from the components so the wording
  * of a receipt is tested without rendering anything.
  */
-import type { TransferRecord, TransferSkip } from "@cuesheet/core";
+import type {
+  TransferJobProgress,
+  TransferRecord,
+  TransferSkip,
+} from "@cuesheet/core";
 import { formatSize } from "./attachments.js";
 
 const REASONS: Record<TransferSkip["reason"], string> = {
@@ -39,6 +43,30 @@ export function transferHeadline(r: TransferRecord): string {
     case "failed":
       return `${what}: failed after ${r.attempts} attempt${r.attempts === 1 ? "" : "s"}`;
     case "interrupted":
-      return `${what}: interrupted`;
+      return `${what}: interrupted, resuming`;
+    case "queued":
+      return `${what}: waiting for the destination`;
+  }
+}
+
+export const jobFinished = (status: TransferJobProgress["status"]) =>
+  status === "succeeded" || status === "failed" || status === "interrupted";
+
+export function jobLine(job: TransferJobProgress): string {
+  switch (job.status) {
+    case "waiting":
+      return `${job.name}: starts once the batch is verified`;
+    case "queued":
+      return `${job.name}: queued on the destination's availability`;
+    case "running":
+      return `${job.name}: running`;
+    case "succeeded":
+      return `${job.name}: succeeded`;
+    case "failed":
+      return job.exitCode !== undefined && job.exitCode !== null
+        ? `${job.name}: failed with exit code ${job.exitCode}`
+        : `${job.name}: failed`;
+    case "interrupted":
+      return `${job.name}: interrupted on the destination and not run again`;
   }
 }

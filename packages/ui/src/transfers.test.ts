@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TransferRecord } from "@cuesheet/core";
-import { describeSkips, transferHeadline } from "./transfers.js";
+import { describeSkips, jobLine, transferHeadline } from "./transfers.js";
 
 const base: TransferRecord = {
   id: "00000000-0000-0000-0000-000000000000",
@@ -59,6 +59,20 @@ describe("transfer wording", () => {
     );
     expect(transferHeadline({ ...base, status: "failed", attempts: 2 })).toBe(
       "session-01 → Desktop: failed after 2 attempts",
+    );
+  });
+  it("says where a job stands", () => {
+    expect(jobLine({ name: "coverage", status: "queued" })).toBe(
+      "coverage: queued on the destination's availability",
+    );
+    expect(jobLine({ name: "coverage", status: "failed", exitCode: 2 })).toBe(
+      "coverage: failed with exit code 2",
+    );
+    expect(jobLine({ name: "coverage", status: "interrupted" })).toBe(
+      "coverage: interrupted on the destination and not run again",
+    );
+    expect(transferHeadline({ ...base, status: "queued" })).toBe(
+      "session-01 → Desktop: waiting for the destination",
     );
   });
 });

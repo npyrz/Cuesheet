@@ -720,6 +720,30 @@ export interface TransferSkip {
   reason: "settling" | "locked" | "changed" | "temporary" | "link" | "name";
 }
 
+/** A destination's own record of one approved job on one batch. */
+export interface TransferJobState {
+  name: string;
+  batchId: string;
+  status: "running" | "succeeded" | "failed" | "interrupted";
+  startedAt: string;
+  finishedAt?: string;
+  exitCode?: number | null;
+  /** The end of the job's combined output, at most 64 KiB. */
+  report?: string;
+}
+
+/**
+ * The sender's view of a job it asked for. `waiting` is before the batch is
+ * verified; `queued` is while the destination is off or outside its hours.
+ */
+export interface TransferJobProgress extends Partial<
+  Omit<TransferJobState, "status" | "name" | "batchId">
+> {
+  name: string;
+  status: "waiting" | "queued" | TransferJobState["status"];
+  error?: string;
+}
+
 export interface TransferRecord {
   id: string;
   projectId: string;
@@ -731,8 +755,15 @@ export interface TransferRecord {
   manifest: TransferManifest;
   /** Files left behind because they were not finalized at scan time. */
   skipped: TransferSkip[];
-  status: "sending" | "verified" | "failed" | "interrupted";
+  /**
+   * `queued` waits for an unreachable or unavailable destination and is
+   * retried on its own, as is `interrupted` (the sender's daemon stopped).
+   */
+  status: "queued" | "sending" | "verified" | "failed" | "interrupted";
   attempts: number;
+  /** When a queued transfer or job is next tried. */
+  nextAttemptAt?: string;
+  job?: TransferJobProgress;
   progress: { files: number; bytes: number };
   error?: string;
   receipt?: TransferReceipt;
@@ -748,4 +779,18 @@ export interface TransferSettingsView {
   settleSeconds: number;
   destinations: { id: string; name: string; url: string }[];
   pairings: { id: string; name: string; createdAt: string }[];
+  /** Jobs this device runs on batches it receives. */
+  jobs: TransferJobDefinition[];
+}
+
+export interface TransferJobDefinition {
+  id: string;
+  name: string;
+  command: string;
+  /** `{batch}` becomes the received folder's absolute path. */
+  args: string[];
+  timeoutSeconds: number;
+  /** Pairing ids allowed to request it; empty means every paired sender. */
+  pairings: string[];
+  hours: { from: number; to: number } | null;
 }

@@ -1,7 +1,18 @@
 import { useCallback, useEffect, useState } from "react";
 import type { TransferRecord, TransferSettingsView } from "@cuesheet/core";
 import { request } from "../api/client.js";
-import { describeSkips, transferHeadline } from "../transfers.js";
+import {
+  describeSkips,
+  jobFinished,
+  jobLine,
+  transferHeadline,
+} from "../transfers.js";
+
+interface DestinationJob {
+  name: string;
+  hours: { from: number; to: number } | null;
+  availableNow: boolean;
+}
 
 interface Listing {
   path: string | null;
@@ -28,6 +39,8 @@ export function TransferPanel({
   const [settings, setSettings] = useState<TransferSettingsView>();
   const [listing, setListing] = useState<Listing>();
   const [destination, setDestination] = useState("");
+  const [jobs, setJobs] = useState<DestinationJob[]>([]);
+  const [job, setJob] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -42,7 +55,15 @@ export function TransferPanel({
     setRecords([]);
     void refresh().catch(() => undefined);
   }, [refresh]);
-  const sending = records.some((r) => r.status === "sending");
+  // Poll while anything can still change on its own: a send in progress, a
+  // queued record the daemon will retry, or a job that has not finished.
+  const sending = records.some(
+    (r) =>
+      r.status === "sending" ||
+      r.status === "queued" ||
+      r.status === "interrupted" ||
+      (r.job !== undefined && !jobFinished(r.job.status)),
+  );
   useEffect(() => {
     if (!sending) return;
     const timer = setInterval(() => {
@@ -50,6 +71,23 @@ export function TransferPanel({
     }, 1500);
     return () => clearInterval(timer);
   }, [sending, refresh]);
+
+  useEffect(() => {
+    setJobs([]);
+    setJob("");
+    if (!picking || !destination) return;
+    let live = true;
+    // A destination that is off lists nothing; the send still queues.
+    void request<DestinationJob[]>(
+      `/transfer/destinations/${destination}/jobs`,
+    ).then(
+      (list) => live && setJobs(list),
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [picking, destination]);
 
   async function browse(path?: string) {
     setError("");
@@ -82,7 +120,12 @@ export function TransferPanel({
     try {
       await request<TransferRecord>(`/projects/${projectId}/transfers`, {
         method: "POST",
-        body: JSON.stringify({ folder, destinationId: destination, chatId }),
+        body: JSON.stringify({
+          folder,
+          destinationId: destination,
+          chatId,
+          ...(job && { job }),
+        }),
       });
       setPicking(false);
       await refresh();
@@ -126,9 +169,23 @@ export function TransferPanel({
             <small>Left for later: {describeSkips(r.skipped)}.</small>
           )}
           {r.error && <small role="alert">{r.error}</small>}
-          {(r.status === "failed" || r.status === "interrupted") && (
+          {r.job && (
+            <div className="transfer-job" data-status={r.job.status}>
+              <small>{jobLine(r.job)}</small>
+              {r.job.error && <small role="alert">{r.job.error}</small>}
+              {r.job.report && (
+                <details>
+                  <summary>Report from {r.destination.name}</summary>
+                  <pre>{r.job.report}</pre>
+                </details>
+              )}
+            </div>
+          )}
+          {(r.status === "failed" ||
+            r.status === "queued" ||
+            r.status === "interrupted") && (
             <button type="button" onClick={() => void retry(r.id)}>
-              Retry
+              {r.status === "failed" ? "Retry" : "Try now"}
             </button>
           )}
         </div>
@@ -158,6 +215,20 @@ export function TransferPanel({
                 {settings?.destinations.map((d) => (
                   <option key={d.id} value={d.id}>
                     {d.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {jobs.length > 0 && (
+            <label>
+              Then run{" "}
+              <select value={job} onChange={(e) => setJob(e.target.value)}>
+                <option value="">No job</option>
+                {jobs.map((j) => (
+                  <option key={j.name} value={j.name}>
+                    {j.name}
+                    {j.hours && ` (${j.hours.from}:00–${j.hours.to}:00)`}
                   </option>
                 ))}
               </select>

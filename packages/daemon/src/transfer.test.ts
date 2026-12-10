@@ -6,6 +6,7 @@ import {
   mkdtemp,
   readFile,
   readdir,
+  realpath,
   rm,
   symlink,
   utimes,
@@ -23,6 +24,7 @@ import {
   validateManifest,
 } from "./transfer.js";
 import { registerTransferRoutes } from "./transfer-routes.js";
+import { startDaemon } from "./server.js";
 import type { ProjectRuntime } from "./projects.js";
 
 const dirs: string[] = [];
@@ -45,16 +47,8 @@ const env = (homedir: string): HostEnv => ({
 const sha = (b: Buffer | string) =>
   createHash("sha256").update(b).digest("hex");
 
-async function waitFor(what: string, ready: () => Promise<boolean>) {
-  const deadline = Date.now() + 10_000;
-  while (!(await ready())) {
-    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-    await new Promise((r) => setTimeout(r, 10));
-  }
-}
-
 /** A recorder batch on the sender, a paired receiver with its own inbox. */
-async function pair(request?: typeof fetch) {
+async function pair(request?: typeof fetch, hour?: () => number) {
   const senderHome = await temp(),
     receiverHome = await temp(),
     sources = await temp(),
@@ -74,6 +68,10 @@ async function pair(request?: typeof fetch) {
   registerTransferRoutes(receiverSide, env(receiverHome), runtime);
   const routes = registerTransferRoutes(sender, env(senderHome), runtime, {
     ...(request && { request }),
+    // Queued records are due at once and polled fast; tests call tick().
+    retryMs: 0,
+    pollMs: 20,
+    tickMs: 0,
   });
 
   // Destination: set an inbox, mint a pairing code, start the listener.
@@ -86,15 +84,19 @@ async function pair(request?: typeof fetch) {
       })
     ).statusCode,
   ).toBe(200);
-  const code = (
+  const paired = (
     await receiverSide.inject({
       method: "POST",
       url: "/transfer/pairings",
       payload: { name: "Spare laptop" },
     })
-  ).json().code as string;
+  ).json() as { id: string; code: string };
+  const code = paired.code;
   const store = transferSettingsStore(env(receiverHome));
-  const receiver = createTransferReceiver({ config: () => store.read() });
+  const receiver = createTransferReceiver({
+    config: () => store.read(),
+    ...(hour && { hour }),
+  });
   apps.push(receiver);
   await receiver.listen({ host: "127.0.0.1", port: 0 });
   const address = receiver.server.address() as { port: number };
@@ -114,11 +116,16 @@ async function pair(request?: typeof fetch) {
     })
   ).json() as { id: string };
 
-  const start = async (folder = batch) =>
+  const start = async (folder = batch, job?: string) =>
     sender.inject({
       method: "POST",
       url: "/projects/p1/transfers",
-      payload: { folder, destinationId: destination.id, chatId: "c1" },
+      payload: {
+        folder,
+        destinationId: destination.id,
+        chatId: "c1",
+        ...(job && { job }),
+      },
     });
   const get = async (id: string) =>
     (
@@ -126,13 +133,32 @@ async function pair(request?: typeof fetch) {
         await sender.inject({ url: "/projects/p1/transfers?chatId=c1" })
       ).json() as TransferRecord[]
     ).find((r) => r.id === id)!;
+  // The delivery is registered before the 202, so waiting on idle() waits
+  // for this transfer and any job it follows.
   const settled = async (id: string) => {
-    await waitFor("transfer to finish", async () =>
-      ["verified", "failed"].includes((await get(id)).status),
-    );
+    await routes.idle();
     return get(id);
   };
+  /** A job on the destination, defined from the destination's own Desk. */
+  const defineJob = async (job: Record<string, unknown>) =>
+    receiverSide.inject({
+      method: "POST",
+      url: "/transfer/jobs",
+      payload: {
+        args: [],
+        timeoutSeconds: 60,
+        pairings: [],
+        hours: null,
+        ...job,
+      },
+    });
   return {
+    receiverSide,
+    senderEnv: env(senderHome),
+    runtime,
+    pairingId: paired.id,
+    defineJob,
+    destinationId: destination.id,
     senderHome,
     batch,
     inbox,
@@ -377,7 +403,8 @@ describe("transfer from chat to a paired receiver", () => {
     };
     const t = await pair(flaky);
     const failed = await t.settled((await t.start()).json().id);
-    expect(failed.status).toBe("failed");
+    // A dropped connection is not a refusal: it waits to be tried again.
+    expect(failed.status).toBe("queued");
     expect(failed.error).toMatch(/Could not reach/);
     expect(
       (
@@ -479,5 +506,395 @@ describe("receiver", () => {
       body: JSON.stringify({ manifest }),
     });
     expect(browser.status).toBe(403);
+  });
+});
+
+describe("approved jobs on a verified batch", () => {
+  /** Node, so the job is the same on every OS; counts its own runs. */
+  const counting = (counter: string) => ({
+    command: process.execPath,
+    args: [
+      "-e",
+      "const fs=require('fs');fs.appendFileSync(process.argv[1],'x');console.log('files:'+fs.readdirSync(process.argv[2]).sort().join(','));console.log('cwd ok:'+(process.cwd()===process.argv[2]))",
+      counter,
+      "{batch}",
+    ],
+  });
+
+  it("runs once, returns its report to the chat, and never twice", async () => {
+    const t = await pair();
+    const counter = join(await temp(), "runs.txt");
+    expect(
+      (await t.defineJob({ name: "coverage", ...counting(counter) }))
+        .statusCode,
+    ).toBe(200);
+    const record = await t.settled(
+      (await t.start(undefined, "coverage")).json().id,
+    );
+    expect(record.status).toBe("verified");
+    expect(record.chatId).toBe("c1");
+    expect(record.job).toMatchObject({
+      name: "coverage",
+      status: "succeeded",
+      exitCode: 0,
+    });
+    expect(record.job!.report).toContain("files:audio,notes.txt");
+    expect(record.job!.report).toContain("cwd ok:true");
+
+    // The same batch again, with the same job: the destination answers with
+    // the run it already made.
+    const again = await t.settled(
+      (await t.start(undefined, "coverage")).json().id,
+    );
+    expect(again.batchId).toBe(record.batchId);
+    expect(again.job).toMatchObject({ status: "succeeded" });
+    expect(await readFile(counter, "utf8")).toBe("x");
+  });
+
+  it("stays queued while the destination is off and resumes once", async () => {
+    let offline = true;
+    const t = await pair(async (input, init) => {
+      if (offline) throw new TypeError("fetch failed: connect ECONNREFUSED");
+      return fetch(input, init);
+    });
+    const counter = join(await temp(), "runs.txt");
+    await t.defineJob({ name: "coverage", ...counting(counter) });
+    const id = (await t.start(undefined, "coverage")).json().id as string;
+    const waiting = await t.settled(id);
+    expect(waiting.status).toBe("queued");
+    expect(waiting.job).toMatchObject({ status: "waiting" });
+    expect(waiting.nextAttemptAt).toBeDefined();
+    // Still off: the timer tries, and it stays queued.
+    await t.routes.tick();
+    expect((await t.settled(id)).status).toBe("queued");
+
+    offline = false;
+    await t.routes.tick();
+    const done = await t.settled(id);
+    expect(done.status).toBe("verified");
+    expect(done.job).toMatchObject({ status: "succeeded" });
+    // Further ticks find nothing left to do.
+    await t.routes.tick();
+    await t.settled(id);
+    expect(await readFile(counter, "utf8")).toBe("x");
+  });
+
+  it("waits for the destination's hours instead of running outside them", async () => {
+    let hour = 12;
+    const t = await pair(undefined, () => hour);
+    const counter = join(await temp(), "runs.txt");
+    await t.defineJob({
+      name: "overnight",
+      ...counting(counter),
+      hours: { from: 22, to: 7 },
+    });
+    const id = (await t.start(undefined, "overnight")).json().id as string;
+    const daytime = await t.settled(id);
+    expect(daytime.status).toBe("verified");
+    expect(daytime.job).toMatchObject({ status: "queued" });
+    expect(daytime.job!.error).toMatch(/only between 22:00 and 7:00/);
+    hour = 23;
+    await t.routes.tick();
+    expect((await t.settled(id)).job).toMatchObject({ status: "succeeded" });
+  });
+
+  it("refuses a job the destination approved only for another sender", async () => {
+    const t = await pair();
+    const counter = join(await temp(), "runs.txt");
+    const otherId = (
+      await t.receiverSide.inject({
+        method: "POST",
+        url: "/transfer/pairings",
+        payload: { name: "Someone else" },
+      })
+    ).json().id as string;
+    expect(
+      (
+        await t.defineJob({
+          name: "theirs",
+          ...counting(counter),
+          pairings: [otherId],
+        })
+      ).statusCode,
+    ).toBe(200);
+    expect(
+      (
+        await t.sender.inject({
+          url: `/transfer/destinations/${t.destinationId}/jobs`,
+        })
+      ).json(),
+    ).toEqual([]);
+    const record = await t.settled(
+      (await t.start(undefined, "theirs")).json().id,
+    );
+    expect(record.status).toBe("verified");
+    expect(record.job).toMatchObject({ status: "failed" });
+    expect(record.job!.error).toMatch(/No such job is approved/);
+    await expect(readFile(counter, "utf8")).rejects.toThrow();
+    // A pairing that does not exist cannot be granted a job.
+    expect(
+      (
+        await t.defineJob({
+          name: "ghost",
+          command: "x",
+          pairings: ["00000000-0000-4000-8000-000000000000"],
+        })
+      ).statusCode,
+    ).toBe(400);
+  });
+
+  it("reports a failing job's exit code and stops one past its time limit", async () => {
+    const t = await pair();
+    await t.defineJob({
+      name: "fails",
+      command: process.execPath,
+      args: ["-e", "console.error('2 gaps found'); process.exit(3)"],
+    });
+    await t.defineJob({
+      name: "hangs",
+      command: process.execPath,
+      args: ["-e", "setTimeout(() => {}, 60000)"],
+      timeoutSeconds: 1,
+    });
+    const failed = await t.settled(
+      (await t.start(undefined, "fails")).json().id,
+    );
+    expect(failed.job).toMatchObject({ status: "failed", exitCode: 3 });
+    expect(failed.job!.report).toContain("2 gaps found");
+    const attached = await t.sender.inject({
+      method: "POST",
+      url: `/projects/p1/transfers/${failed.id}/job`,
+      payload: { name: "hangs" },
+    });
+    expect(attached.statusCode).toBe(409); // one job per record
+    const hung = await t.settled((await t.start(undefined, "hangs")).json().id);
+    expect(hung.job).toMatchObject({ status: "failed" });
+    expect(hung.job!.report).toContain("Stopped after 1 s.");
+  }, 20_000);
+
+  it("runs once when several requests for one job arrive together", async () => {
+    const t = await pair();
+    const counter = join(await temp(), "runs.txt");
+    await t.defineJob({ name: "coverage", ...counting(counter) });
+    const record = await t.settled((await t.start()).json().id);
+    const job = new URL(`v1/batches/${record.batchId}/jobs/coverage`, t.url);
+    const answers = await Promise.all(
+      Array.from({ length: 6 }, () =>
+        fetch(job, {
+          method: "POST",
+          headers: { authorization: `Bearer ${t.code}` },
+        }).then((r) => r.json() as Promise<{ status: string }>),
+      ),
+    );
+    expect(answers.map((a) => a.status)).not.toContain("interrupted");
+    // Follow it to the end through the sender, then count runs.
+    await t.sender.inject({
+      method: "POST",
+      url: `/projects/p1/transfers/${record.id}/job`,
+      payload: { name: "coverage" },
+    });
+    expect((await t.settled(record.id)).job).toMatchObject({
+      status: "succeeded",
+    });
+    expect(await readFile(counter, "utf8")).toBe("x");
+  });
+
+  it("follows a job to the end after the sender's daemon restarts", async () => {
+    const t = await pair();
+    const counter = join(await temp(), "runs.txt");
+    await t.defineJob({
+      name: "slow",
+      command: process.execPath,
+      args: [
+        "-e",
+        "require('fs').appendFileSync(process.argv[1],'x'); setTimeout(() => console.log('done'), 1500)",
+        counter,
+      ],
+    });
+    const id = (await t.start(undefined, "slow")).json().id as string;
+    for (;;) {
+      if ((await t.get(id)).job?.status === "running") break;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    // The sending daemon stops mid-job.
+    await t.sender.close();
+    await t.routes.idle();
+    const left = JSON.parse(
+      await readFile(
+        join(t.senderHome, ".cuesheet", "transfers", `${id}.json`),
+        "utf8",
+      ),
+    ) as TransferRecord;
+    expect(left.job).toMatchObject({ status: "running" });
+
+    const restarted = Fastify();
+    apps.push(restarted);
+    const routes = registerTransferRoutes(restarted, t.senderEnv, t.runtime, {
+      retryMs: 0,
+      pollMs: 20,
+      tickMs: 0,
+    });
+    await routes.tick();
+    await routes.idle();
+    const after = (
+      (
+        await restarted.inject({ url: "/projects/p1/transfers" })
+      ).json() as TransferRecord[]
+    ).find((r) => r.id === id)!;
+    expect(after.job).toMatchObject({ status: "succeeded" });
+    expect(after.job!.report).toContain("done");
+    expect(await readFile(counter, "utf8")).toBe("x");
+  }, 20_000);
+
+  it("reports a job the destination lost mid-run as interrupted, not re-run", async () => {
+    const t = await pair();
+    const counter = join(await temp(), "runs.txt");
+    await t.defineJob({ name: "coverage", ...counting(counter) });
+    const record = await t.settled((await t.start()).json().id);
+    // What a receiver that lost power mid-job leaves behind.
+    const file = join(
+      t.inbox,
+      ".cuesheet-jobs",
+      record.batchId,
+      "coverage.json",
+    );
+    await mkdir(join(file, ".."), { recursive: true });
+    await writeFile(
+      file,
+      JSON.stringify({
+        name: "coverage",
+        batchId: record.batchId,
+        status: "running",
+        startedAt: new Date().toISOString(),
+      }),
+    );
+    expect(
+      (
+        await t.sender.inject({
+          method: "POST",
+          url: `/projects/p1/transfers/${record.id}/job`,
+          payload: { name: "coverage" },
+        })
+      ).statusCode,
+    ).toBe(202);
+    const after = await t.settled(record.id);
+    expect(after.job).toMatchObject({ status: "interrupted" });
+    expect(after.job!.report).toMatch(/not run again/);
+    await expect(readFile(counter, "utf8")).rejects.toThrow();
+  });
+
+  it("lists only the jobs approved for this sender", async () => {
+    const t = await pair();
+    await t.defineJob({ name: "coverage", command: "x" });
+    await t.defineJob({
+      name: "mine-only",
+      command: "x",
+      pairings: [t.pairingId],
+    });
+    const listed = await t.sender.inject({
+      url: `/transfer/destinations/${t.destinationId}/jobs`,
+    });
+    expect(
+      (listed.json() as { name: string }[]).map((j) => j.name).sort(),
+    ).toEqual(["coverage", "mine-only"]);
+    expect(
+      (await t.defineJob({ name: "Bad Name", command: "x" })).statusCode,
+    ).toBe(400);
+    // The folder name comes from the sender: never spliced into an argument.
+    expect(
+      (
+        await t.defineJob({
+          name: "spliced",
+          command: "powershell",
+          args: ["-Command", "Get-ChildItem {batch}"],
+        })
+      ).statusCode,
+    ).toBe(400);
+  });
+});
+
+describe("inside the real daemon", () => {
+  it("shares one queue between the root and /api routes", async () => {
+    const home = await temp("cue-transfer-home-");
+    const cwd = await realpath(await temp("cue-transfer-cwd-"));
+    await writeFile(
+      join(cwd, "cuesheet.toml"),
+      '[[station]]\nid = "m"\nharness = "mock"\nrole = "engineer"\nworkspace = "."\n',
+    );
+    const sources = await temp(),
+      inbox = await temp(),
+      receiverHome = await temp();
+    const batch = join(sources, "big");
+    await mkdir(batch);
+    // Big enough that the delivery is still running when /api is asked.
+    await writeFile(join(batch, "take.wav"), Buffer.alloc(8_000_000, 1));
+    const store = transferSettingsStore(env(receiverHome));
+    const code = "c".repeat(43);
+    await store.update((s) => {
+      s.inbox = inbox;
+      s.pairings.push({
+        id: "11111111-1111-4111-8111-111111111111",
+        name: "daemon",
+        tokenSha256: createHash("sha256").update(code).digest("hex"),
+        createdAt: new Date().toISOString(),
+      });
+    });
+    const receiver = createTransferReceiver({ config: () => store.read() });
+    apps.push(receiver);
+    await receiver.listen({ host: "127.0.0.1", port: 0 });
+    const url = `http://127.0.0.1:${(receiver.server.address() as { port: number }).port}/`;
+
+    const daemon = await startDaemon({
+      port: 0,
+      env: env(home),
+      cwd,
+      writeLockFile: false,
+    });
+    try {
+      const call = async (p: string, body?: unknown) => {
+        const r = await fetch(daemon.url + p, {
+          method: body ? "POST" : "GET",
+          headers: { "content-type": "application/json" },
+          ...(body !== undefined && { body: JSON.stringify(body) }),
+        });
+        return r.json() as Promise<Record<string, unknown>>;
+      };
+      await fetch(daemon.url + "/transfer/settings", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          sources: [sources],
+          inbox: null,
+          settleSeconds: 0,
+        }),
+      });
+      const destination = await call("/transfer/destinations", {
+        name: "Receiver",
+        url,
+        code,
+      });
+      const project = daemon.defaultProject!.project.id;
+      const started = await call(`/projects/${project}/transfers`, {
+        folder: batch,
+        destinationId: destination.id,
+      });
+      const seen = new Set<string>();
+      for (;;) {
+        const list = (await call(
+          `/api/projects/${project}/transfers`,
+        )) as unknown as TransferRecord[];
+        const r = list.find((x) => x.id === started.id)!;
+        seen.add(r.status);
+        if (r.status !== "sending") {
+          expect(r.status).toBe("verified");
+          expect(r.attempts).toBe(1);
+          break;
+        }
+        await new Promise((res) => setTimeout(res, 5));
+      }
+      expect(seen.has("interrupted")).toBe(false);
+    } finally {
+      await daemon.close();
+    }
   });
 });

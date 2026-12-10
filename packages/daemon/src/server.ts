@@ -13,7 +13,11 @@ import Fastify, { type FastifyInstance } from "fastify";
 import { providerTools } from "./provider-routes.js";
 import { modelCaller, type AskModel } from "./coordinator.js";
 import { registerUserProfile } from "./user-profile.js";
-import { registerTransferRoutes } from "./transfer-routes.js";
+import {
+  createTransferService,
+  mountTransferRoutes,
+  type TransferService,
+} from "./transfer-routes.js";
 import { registerChatRoutes } from "./chat-routes.js";
 import { registerGitRoutes } from "./git-routes.js";
 import { registerUploadRoutes } from "./uploads.js";
@@ -548,8 +552,10 @@ export async function startDaemon(
   await app.register(websocket);
 
   const terminals = createTerminalManager();
+  const transfers = createTransferService(env);
   const routeDeps: RouteDeps = {
     terminals,
+    transfers,
     projectFacts,
     providers: providerTools(
       env,
@@ -651,6 +657,7 @@ export async function startDaemon(
       // Before anything else: a dev server started from the terminal pane
       // must not outlive the daemon that started it.
       terminals.closeAll();
+      transfers.close();
       await runtimes.closeAll();
       await app.close();
       if (writeLockFile) await removeLock(env);
@@ -899,6 +906,7 @@ interface RouteDeps {
   migrationLog: MigrationLog;
   /** One for the daemon: the root and `/api` registrations share sessions. */
   terminals: TerminalManager;
+  transfers: TransferService;
 }
 
 /**
@@ -951,7 +959,7 @@ function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
   );
   registerGitRoutes(app, runtimeFor, prober, deps.providers.layers);
   registerUploadRoutes(app, runtimeFor);
-  registerTransferRoutes(app, env, runtimeFor);
+  mountTransferRoutes(app, deps.transfers, runtimeFor);
   registerTerminalRoutes(app, runtimeFor, deps.terminals);
   app.get("/health", async () => ({ ok: true, version: DAEMON_VERSION }));
 

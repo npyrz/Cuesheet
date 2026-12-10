@@ -42,16 +42,14 @@ import {
   type TransferReceipt,
   type TransferSkip,
 } from "@cuesheet/core";
+import { TransferError } from "./transfer-errors.js";
+import {
+  jobSchema,
+  registerReceiverJobs,
+  type TransferJob,
+} from "./transfer-jobs.js";
 
-export class TransferError extends Error {
-  constructor(
-    message: string,
-    readonly status = 400,
-    readonly detail?: unknown,
-  ) {
-    super(message);
-  }
-}
+export { TransferError };
 
 // ---------------------------------------------------------------------------
 // Settings
@@ -81,6 +79,8 @@ const settingsSchema = z.strictObject({
       }),
     )
     .max(64),
+  // Defaulted so a transfer.json written before jobs existed still loads.
+  jobs: z.array(jobSchema).max(64).default([]),
 });
 export type TransferSettings = z.infer<typeof settingsSchema>;
 
@@ -98,6 +98,7 @@ const EMPTY: TransferSettings = {
   settleSeconds: DEFAULT_SETTLE_SECONDS,
   destinations: [],
   pairings: [],
+  jobs: [],
 };
 
 export function transferSettingsStore(env: HostEnv) {
@@ -395,7 +396,8 @@ const TAILNET_HOST =
 
 export interface ReceiverConfig {
   inbox: string | null;
-  pairings: { tokenSha256: string }[];
+  pairings: { id: string; tokenSha256: string }[];
+  jobs?: TransferJob[];
 }
 
 async function matches(file: string, want: { sha256: string; size: number }) {
@@ -413,6 +415,8 @@ async function matches(file: string, want: { sha256: string; size: number }) {
  */
 export function createTransferReceiver(options: {
   config: () => Promise<ReceiverConfig>;
+  /** Local hour of day, injected by tests of job hours. */
+  hour?: () => number;
 }) {
   const app = Fastify({ bodyLimit: 32 * 1024 * 1024 });
   app.addContentTypeParser("application/octet-stream", (_req, payload, done) =>
@@ -441,7 +445,7 @@ export function createTransferReceiver(options: {
     const header = String(headers.authorization ?? "");
     const token = header.startsWith("Bearer ") ? header.slice(7) : "";
     const presented = Buffer.from(tokenHash(token), "hex");
-    const paired = config.pairings.some((p) => {
+    const paired = config.pairings.find((p) => {
       const known = Buffer.from(p.tokenSha256, "hex");
       return (
         known.length === presented.length && timingSafeEqual(known, presented)
@@ -460,7 +464,7 @@ export function createTransferReceiver(options: {
     } catch {
       throw new TransferError("This device's transfer inbox is missing.", 503);
     }
-    return inbox;
+    return { inbox, pairingId: paired.id };
   }
 
   const layout = (inbox: string, batchId: string) => {
@@ -534,7 +538,7 @@ export function createTransferReceiver(options: {
 
   app.post("/v1/batches", async (req, reply) => {
     try {
-      const inbox = await authorize(req.headers);
+      const { inbox } = await authorize(req.headers);
       const manifest = validateManifest(
         (req.body as { manifest?: unknown } | undefined)?.manifest,
       );
@@ -578,7 +582,7 @@ export function createTransferReceiver(options: {
     async (req, reply) => {
       const body = req.body as Readable | undefined;
       try {
-        const inbox = await authorize(req.headers);
+        const { inbox } = await authorize(req.headers);
         const { batchId } = req.params as { batchId: string };
         const path = String((req.query as { path?: string }).path ?? "");
         if (!/^[0-9a-f]{32}$/.test(batchId))
@@ -644,7 +648,7 @@ export function createTransferReceiver(options: {
 
   app.post("/v1/batches/:batchId/commit", async (req, reply) => {
     try {
-      const inbox = await authorize(req.headers);
+      const { inbox } = await authorize(req.headers);
       const { batchId } = req.params as { batchId: string };
       if (!/^[0-9a-f]{32}$/.test(batchId))
         throw new TransferError("Malformed batch id.");
@@ -724,6 +728,13 @@ export function createTransferReceiver(options: {
       return fail(e, reply);
     }
   });
+  registerReceiverJobs(app, {
+    authorize,
+    jobs: async () => (await options.config()).jobs ?? [],
+    receipt: (inbox, batchId) => receiptOf(layout(inbox, batchId).receiptFile),
+    fail,
+    ...(options.hour && { hour: options.hour }),
+  });
   return app;
 }
 
@@ -740,7 +751,12 @@ export interface SendOptions {
   onProgress?: (done: { files: number; bytes: number }) => void | Promise<void>;
 }
 
-async function answer<T>(response: Response): Promise<T> {
+/**
+ * The destination's answer, or its refusal with the status kept: 4xx is the
+ * destination saying no, and is final; 5xx (including Tailscale Serve's 502
+ * when the receiver is not running) means try again later.
+ */
+export async function answer<T>(response: Response): Promise<T> {
   const text = await response.text();
   let body: unknown;
   try {
@@ -752,9 +768,7 @@ async function answer<T>(response: Response): Promise<T> {
     const b = body as { error?: string; detail?: unknown };
     throw new TransferError(
       b.error ?? `Destination answered ${response.status}.`,
-      response.status === 409 || response.status === 422
-        ? response.status
-        : 502,
+      response.status < 500 ? response.status : 503,
       b.detail,
     );
   }
@@ -785,7 +799,7 @@ export async function sendBatch(o: SendOptions): Promise<TransferReceipt> {
   if (opened.batchId !== batchIdOf(o.manifest))
     throw new TransferError(
       "The destination computed a different batch id.",
-      502,
+      409,
     );
   if (opened.receipt) return opened.receipt;
   const need = new Set(opened.need);

@@ -9,30 +9,31 @@
  * Records live in `~/.cuesheet/transfers/<id>.json`, one file per transfer,
  * carrying the manifest frozen at scan time. Retrying a record resends that
  * manifest; it never rescans.
+ *
+ * A destination that is off, unreachable or outside a job's hours is not a
+ * failure: the record is queued and a timer tries it again. Only a refusal
+ * (a 4xx from the destination, a changed original) ends a record as failed,
+ * because trying again would get the same answer.
  */
 import { randomBytes, randomUUID } from "node:crypto";
-import {
-  mkdir,
-  readFile,
-  readdir,
-  rename,
-  rm,
-  stat,
-  writeFile,
-} from "node:fs/promises";
+import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import nodePath from "node:path";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import {
   configDir,
   type HostEnv,
+  type TransferJobState,
   type TransferRecord,
   type TransferSettingsView,
 } from "@cuesheet/core";
+import { replaceFile } from "./transfer-errors.js";
+import { jobSchema } from "./transfer-jobs.js";
 import { terminalHostAllowed, terminalOriginAllowed } from "./terminal.js";
 import type { ProjectRuntime } from "./projects.js";
 import {
   TransferError,
+  answer,
   approvedRoot,
   batchIdOf,
   scanFolder,
@@ -73,7 +74,33 @@ const view = (file: string, s: TransferSettings): TransferSettingsView => ({
     name,
     createdAt,
   })),
+  jobs: s.jobs,
 });
+
+/**
+ * Worth trying again later: the network (fetch rejects with a TypeError) or
+ * the destination's 5xx. Anything else, a local read error or a bug, would
+ * fail the same way every 30 seconds, so it fails once instead.
+ */
+const transient = (e: unknown) =>
+  e instanceof TransferError ? e.status >= 500 : e instanceof TypeError;
+const describe = (e: unknown) =>
+  e instanceof TransferError
+    ? e.message
+    : e instanceof TypeError
+      ? `Could not reach the destination: ${e.message}`
+      : `The transfer stopped here: ${(e as Error).message}`;
+const jobDone = (status: string) =>
+  ["succeeded", "failed", "interrupted"].includes(status);
+
+/** Whether the background tick has anything to do for this record. */
+export function pending(r: TransferRecord): boolean {
+  return (
+    r.status === "queued" ||
+    r.status === "interrupted" ||
+    (r.status === "verified" && !!r.job && !jobDone(r.job.status))
+  );
+}
 
 async function directory(p: string, what: string) {
   if (!nodePath.isAbsolute(p))
@@ -86,17 +113,25 @@ async function directory(p: string, what: string) {
 export interface TransferRouteOptions {
   request?: typeof fetch;
   now?: () => number;
+  /** How long a queued record waits before the next try. */
+  retryMs?: number;
+  /** How often a running job is polled. */
+  pollMs?: number;
+  /** How often queued records are looked at; 0 turns the timer off. */
+  tickMs?: number;
   /** Test seam for the Windows lock probe. */
   locked?: (file: string, mode: number) => Promise<boolean>;
 }
 
-export function registerTransferRoutes(
-  app: FastifyInstance,
+/**
+ * The transfer queue: records, deliveries in flight and the retry timer.
+ * Built once per daemon and shared by every registration of the routes; the
+ * daemon mounts them at `/` and again under `/api`, and two queues over one
+ * records folder would each take the other's in-flight transfer for dead and
+ * send it again.
+ */
+export function createTransferService(
   env: HostEnv,
-  runtimeFor: (
-    req: FastifyRequest,
-    reply: FastifyReply,
-  ) => Promise<ProjectRuntime | null>,
   options: TransferRouteOptions = {},
 ) {
   const settings = transferSettingsStore(env);
@@ -104,6 +139,218 @@ export function registerTransferRoutes(
   /** Deliveries running in this process; a "sending" record not here died. */
   const active = new Map<string, Promise<void>>();
 
+  const recordFile = (id: string) => nodePath.join(recordsDir, `${id}.json`);
+  /**
+   * Records being delivered are answered from memory. On Windows a reader
+   * holding the file open makes the writer's `rename` fail with EPERM, and the
+   * Desk polls exactly while a transfer is running.
+   */
+  const live = new Map<string, TransferRecord>();
+  async function save(record: TransferRecord) {
+    record.updatedAt = new Date().toISOString();
+    await mkdir(recordsDir, { recursive: true, mode: 0o700 });
+    const temp = `${recordFile(record.id)}.${randomUUID()}.tmp`;
+    await writeFile(temp, JSON.stringify(record, null, 2), { flag: "wx" });
+    await replaceFile(temp, recordFile(record.id));
+  }
+  async function load(id: string): Promise<TransferRecord | null> {
+    if (!/^[0-9a-f-]{36}$/.test(id)) return null;
+    const running = live.get(id);
+    if (running) return structuredClone(running);
+    try {
+      return settle(JSON.parse(await readFile(recordFile(id), "utf8")));
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw e;
+    }
+  }
+  /** A record still "sending" with no delivery behind it was cut off. */
+  async function settle(record: TransferRecord) {
+    if (record.status === "sending" && !active.has(record.id)) {
+      record.status = "interrupted";
+      record.error =
+        "The daemon stopped during this transfer. It resumes on its own.";
+      await save(record);
+    }
+    return record;
+  }
+
+  let closed = false;
+  const retryMs = options.retryMs ?? 30_000;
+  const pollMs = options.pollMs ?? 3_000;
+  const request = options.request ?? fetch;
+
+  /**
+   * Bring one record as far as it can go: send the batch if it is not yet
+   * verified, then start or follow its job. Safe to call again at any point,
+   * because both halves are idempotent on the destination.
+   */
+  function deliver(record: TransferRecord) {
+    const sending = record.status !== "verified";
+    // Set before the first await, so a poll that lands between the 202 and
+    // the delivery never sees the old status.
+    if (sending) {
+      record.status = "sending";
+      record.attempts++;
+      record.progress = { files: 0, bytes: 0 };
+    }
+    delete record.error;
+    delete record.nextAttemptAt;
+    if (record.job) delete record.job.error;
+    live.set(record.id, record);
+    const run = (async () => {
+      await save(record);
+      const s = await settings.read();
+      const destination = s.destinations.find(
+        (d) => d.id === record.destination.id,
+      );
+      try {
+        if (!destination)
+          throw new TransferError("That destination is no longer paired.");
+        if (sending) {
+          record.receipt = await sendBatch({
+            url: destination.url,
+            token: destination.token,
+            root: record.folder,
+            manifest: record.manifest,
+            request,
+            // Progress is answered from memory; the file catches up later.
+            onProgress: (progress) => {
+              record.progress = progress;
+            },
+          });
+          record.status = "verified";
+          if (record.job?.status === "waiting") record.job.status = "queued";
+          await save(record);
+        }
+        if (record.job && !jobDone(record.job.status))
+          await follow(record, destination);
+      } catch (e) {
+        const message = describe(e);
+        if (transient(e)) {
+          // Wait and try again; the timer picks it up.
+          if (record.status === "sending") record.status = "queued";
+          record.nextAttemptAt = new Date(
+            (options.now ?? Date.now)() + retryMs,
+          ).toISOString();
+          if (record.status === "verified" && record.job)
+            record.job.error = message;
+          else record.error = message;
+        } else if (record.status === "sending") {
+          record.status = "failed";
+          record.error = message;
+        } else if (record.job) {
+          record.job.status = "failed";
+          record.job.error = message;
+        }
+      }
+      await save(record).catch(() => undefined);
+    })().finally(() => {
+      active.delete(record.id);
+      live.delete(record.id);
+    });
+    active.set(record.id, run);
+    return run;
+  }
+
+  /** Ask for the job (idempotent on the destination), then poll it to the end. */
+  async function follow(
+    record: TransferRecord,
+    destination: { url: string; token: string },
+  ) {
+    const job = record.job!;
+    const url = `${destination.url.replace(/\/+$/, "")}/v1/batches/${record.batchId}/jobs/${encodeURIComponent(job.name)}`;
+    const headers = { authorization: `Bearer ${destination.token}` };
+    let state = await answer<TransferJobState>(
+      await request(url, { method: "POST", headers, redirect: "error" }),
+    );
+    for (;;) {
+      Object.assign(job, {
+        status: state.status,
+        startedAt: state.startedAt,
+        ...(state.finishedAt && { finishedAt: state.finishedAt }),
+        ...(state.exitCode !== undefined && { exitCode: state.exitCode }),
+        ...(state.report !== undefined && { report: state.report }),
+      });
+      await save(record);
+      if (jobDone(state.status) || closed) return;
+      await new Promise((r) => setTimeout(r, pollMs).unref());
+      state = await answer<TransferJobState>(
+        await request(url, { headers, redirect: "error" }),
+      );
+    }
+  }
+
+  /** Resume whatever is queued, interrupted or following a job. */
+  async function tick() {
+    const now = (options.now ?? Date.now)();
+    const names = await readdir(recordsDir).catch(() => [] as string[]);
+    for (const name of names) {
+      if (!name.endsWith(".json")) continue;
+      const id = name.slice(0, -5);
+      if (active.has(id)) continue;
+      const record = await load(id).catch(() => null);
+      if (
+        record &&
+        !active.has(id) &&
+        pending(record) &&
+        (!record.nextAttemptAt || Date.parse(record.nextAttemptAt) <= now)
+      )
+        void deliver(record);
+    }
+  }
+  const tickMs = options.tickMs ?? 10_000;
+  let timer: NodeJS.Timeout | undefined;
+  if (tickMs > 0) {
+    let ticking = false;
+    timer = setInterval(() => {
+      if (ticking || closed) return;
+      ticking = true;
+      void tick()
+        .catch(() => undefined)
+        .finally(() => (ticking = false));
+    }, tickMs);
+    timer.unref();
+  }
+
+  return {
+    settings,
+    request,
+    options,
+    active,
+    live,
+    save,
+    load,
+    deliver,
+    recordsDir,
+    /** Wait for in-flight deliveries; tests and shutdown use it. */
+    idle: () => Promise.all([...active.values()]),
+    /** One pass of the background timer, for tests. */
+    tick,
+    /**
+     * Stop the timer and stop following jobs. A job left running on the
+     * destination is picked up again by the next daemon's timer.
+     */
+    close() {
+      closed = true;
+      if (timer) clearInterval(timer);
+    },
+  };
+}
+export type TransferService = ReturnType<typeof createTransferService>;
+
+/** Mount the transfer routes over a shared service. */
+export function mountTransferRoutes(
+  app: FastifyInstance,
+  service: TransferService,
+  runtimeFor: (
+    req: FastifyRequest,
+    reply: FastifyReply,
+  ) => Promise<ProjectRuntime | null>,
+) {
+  const { settings, request, options, active, live, save, load, deliver } =
+    service;
+  const recordsDir = service.recordsDir;
   const local = {
     preHandler: async (req: FastifyRequest, reply: FastifyReply) => {
       if (
@@ -124,99 +371,6 @@ export function registerTransferRoutes(
       });
     throw e;
   };
-
-  const recordFile = (id: string) => nodePath.join(recordsDir, `${id}.json`);
-  /**
-   * Records being delivered are answered from memory. On Windows a reader
-   * holding the file open makes the writer's `rename` fail with EPERM, and the
-   * Desk polls exactly while a transfer is running.
-   */
-  const live = new Map<string, TransferRecord>();
-  async function save(record: TransferRecord) {
-    record.updatedAt = new Date().toISOString();
-    await mkdir(recordsDir, { recursive: true, mode: 0o700 });
-    const temp = `${recordFile(record.id)}.${randomUUID()}.tmp`;
-    await writeFile(temp, JSON.stringify(record, null, 2), { flag: "wx" });
-    // A virus scanner or indexer can still hold the target briefly.
-    for (let attempt = 0; ; attempt++) {
-      try {
-        await rename(temp, recordFile(record.id));
-        return;
-      } catch (e) {
-        const code = (e as NodeJS.ErrnoException).code;
-        if (attempt >= 20 || (code !== "EPERM" && code !== "EBUSY")) {
-          await rm(temp, { force: true });
-          throw e;
-        }
-        await new Promise((r) => setTimeout(r, 25));
-      }
-    }
-  }
-  async function load(id: string): Promise<TransferRecord | null> {
-    if (!/^[0-9a-f-]{36}$/.test(id)) return null;
-    const running = live.get(id);
-    if (running) return structuredClone(running);
-    try {
-      return settle(JSON.parse(await readFile(recordFile(id), "utf8")));
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
-      throw e;
-    }
-  }
-  /** A record still "sending" with no delivery behind it was cut off. */
-  async function settle(record: TransferRecord) {
-    if (record.status === "sending" && !active.has(record.id)) {
-      record.status = "interrupted";
-      record.error = "The daemon stopped during this transfer. Retry it.";
-      await save(record);
-    }
-    return record;
-  }
-
-  function deliver(record: TransferRecord) {
-    // Flip to "sending" before the first await, so a poll that lands
-    // between the 202 and the delivery never sees the old "failed".
-    record.status = "sending";
-    record.attempts++;
-    record.progress = { files: 0, bytes: 0 };
-    delete record.error;
-    live.set(record.id, record);
-    const run = (async () => {
-      await save(record);
-      const s = await settings.read();
-      const destination = s.destinations.find(
-        (d) => d.id === record.destination.id,
-      );
-      try {
-        if (!destination)
-          throw new TransferError("That destination is no longer paired.");
-        record.receipt = await sendBatch({
-          url: destination.url,
-          token: destination.token,
-          root: record.folder,
-          manifest: record.manifest,
-          ...(options.request && { request: options.request }),
-          // Progress is answered from memory; the file catches up at the end.
-          onProgress: (progress) => {
-            record.progress = progress;
-          },
-        });
-        record.status = "verified";
-      } catch (e) {
-        record.status = "failed";
-        record.error =
-          e instanceof TransferError
-            ? e.message
-            : `Could not reach the destination: ${(e as Error).message}`;
-      }
-      await save(record).catch(() => undefined);
-    })().finally(() => {
-      active.delete(record.id);
-      live.delete(record.id);
-    });
-    active.set(record.id, run);
-    return run;
-  }
 
   // -- Settings, pairing and folder picking (global, local-only) -----------
 
@@ -352,6 +506,64 @@ export function registerTransferRoutes(
     }
   });
 
+  // Jobs are defined only here, from this device's own Desk: defining one
+  // is choosing what code runs on this machine.
+  app.post("/transfer/jobs", local, async (req, reply) => {
+    const parsed = jobSchema.omit({ id: true }).safeParse(req.body);
+    if (!parsed.success)
+      return reply.code(400).send({
+        error: parsed.error.issues[0]?.message ?? "Invalid job.",
+      });
+    try {
+      const job = { id: randomUUID(), ...parsed.data };
+      await settings.update((s) => {
+        if (s.jobs.some((j) => j.name === job.name))
+          throw new TransferError(
+            `A job named ${job.name} already exists.`,
+            409,
+          );
+        const known = new Set(s.pairings.map((p) => p.id));
+        if (job.pairings.some((p) => !known.has(p)))
+          throw new TransferError("Allow only devices paired with this one.");
+        s.jobs.push(job);
+      });
+      return job;
+    } catch (e) {
+      return fail(e, reply);
+    }
+  });
+
+  app.delete("/transfer/jobs/:jobId", local, async (req) => {
+    const { jobId } = req.params as { jobId: string };
+    await settings.update((s) => {
+      s.jobs = s.jobs.filter((j) => j.id !== jobId);
+    });
+    return { ok: true };
+  });
+
+  /** The jobs a paired destination will run for this device. */
+  app.get(
+    "/transfer/destinations/:destinationId/jobs",
+    local,
+    async (req, reply) => {
+      const { destinationId } = req.params as { destinationId: string };
+      const d = (await settings.read()).destinations.find(
+        (x) => x.id === destinationId,
+      );
+      if (!d) return reply.code(404).send({ error: "No such destination." });
+      try {
+        return await answer(
+          await request(`${d.url.replace(/\/+$/, "")}/v1/jobs`, {
+            headers: { authorization: `Bearer ${d.token}` },
+            redirect: "error",
+          }),
+        );
+      } catch (e) {
+        return reply.code(502).send({ error: describe(e) });
+      }
+    },
+  );
+
   // -- Transfers, scoped to the project whose chat started them ------------
 
   app.get("/projects/:id/transfers", local, async (req, reply) => {
@@ -381,6 +593,7 @@ export function registerTransferRoutes(
         folder: z.string().min(1),
         destinationId: z.string(),
         chatId: z.string().max(200).nullable().optional(),
+        job: jobSchema.shape.name.optional(),
       })
       .safeParse(req.body);
     if (!parsed.success)
@@ -413,6 +626,9 @@ export function registerTransferRoutes(
         status: "sending",
         attempts: 0,
         progress: { files: 0, bytes: 0 },
+        ...(parsed.data.job && {
+          job: { name: parsed.data.job, status: "waiting" as const },
+        }),
         createdAt: now,
         updatedAt: now,
       };
@@ -443,6 +659,8 @@ export function registerTransferRoutes(
         record.status === "sending" ||
         record.status === "verified"
       )
+        // A verified batch's job is never re-requested by hand: the
+        // destination answers with the one run it already made.
         return reply
           .code(409)
           .send({ error: `This transfer is already ${record.status}.` });
@@ -451,8 +669,54 @@ export function registerTransferRoutes(
     },
   );
 
-  return {
-    /** Wait for in-flight deliveries; tests and shutdown use it. */
-    idle: () => Promise.all([...active.values()]),
-  };
+  // Attach an approved job to a batch after the fact. One job per record:
+  // a second job is a second transfer, which costs nothing to send.
+  app.post(
+    "/projects/:id/transfers/:transferId/job",
+    local,
+    async (req, reply) => {
+      const rt = await runtimeFor(req, reply);
+      if (!rt) return reply;
+      const parsed = z
+        .strictObject({ name: jobSchema.shape.name })
+        .safeParse(req.body);
+      if (!parsed.success)
+        return reply.code(400).send({ error: "Name an approved job." });
+      const { transferId } = req.params as { transferId: string };
+      const record = live.get(transferId) ?? (await load(transferId));
+      if (!record || record.projectId !== rt.project.id)
+        return reply.code(404).send({ error: "No such transfer." });
+      if (record.job)
+        return reply
+          .code(409)
+          .send({ error: `This batch already has ${record.job.name}.` });
+      if (record.status === "failed")
+        return reply
+          .code(409)
+          .send({ error: "Only a batch still on its way can get a job." });
+      record.job = {
+        name: parsed.data.name,
+        status: record.status === "verified" ? "queued" : "waiting",
+      };
+      if (!active.has(record.id)) {
+        if (record.status === "verified") void deliver(record);
+        else await save(record);
+      }
+      return reply.code(202).send(record);
+    },
+  );
+
+  return service;
+}
+
+/** One service, one registration: what tests and a single-scope host use. */
+export function registerTransferRoutes(
+  app: FastifyInstance,
+  env: HostEnv,
+  runtimeFor: Parameters<typeof mountTransferRoutes>[2],
+  options: TransferRouteOptions = {},
+) {
+  const service = createTransferService(env, options);
+  app.addHook("onClose", async () => service.close());
+  return mountTransferRoutes(app, service, runtimeFor);
 }

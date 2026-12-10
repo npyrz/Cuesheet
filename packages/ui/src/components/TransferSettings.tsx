@@ -3,6 +3,15 @@ import type { TransferSettingsView } from "@cuesheet/core";
 import { request } from "../api/client.js";
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+const EMPTY_JOB = {
+  name: "",
+  command: "",
+  args: "",
+  timeoutSeconds: 3600,
+  from: "",
+  to: "",
+  pairings: [] as string[],
+};
 
 /**
  * This machine's transfer settings. They are local on purpose, not part of
@@ -17,6 +26,7 @@ export function TransferSettings() {
   const [dest, setDest] = useState({ name: "", url: "", code: "" });
   const [pairName, setPairName] = useState("");
   const [minted, setMinted] = useState<{ name: string; code: string }>();
+  const [job, setJob] = useState(EMPTY_JOB);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -205,6 +215,149 @@ export function TransferSettings() {
               Code for {minted.name}, shown once: <code>{minted.code}</code>
             </p>
           )}
+          <h4>Jobs this device runs on batches it receives</h4>
+          <small>
+            A paired sender can only name one of these. The command and its
+            arguments never leave this device. Each job runs at most once per
+            batch, in the received folder; <code>{"{batch}"}</code> in an
+            argument becomes that folder&apos;s path.
+          </small>
+          <ul>
+            {s.jobs.map((j) => (
+              <li key={j.id}>
+                <code>{j.name}</code>:{" "}
+                <code>{[j.command, ...j.args].join(" ")}</code>
+                {j.hours && ` · ${j.hours.from}:00–${j.hours.to}:00`}
+                {j.pairings.length > 0 &&
+                  ` · only ${j.pairings
+                    .map(
+                      (id) =>
+                        s.pairings.find((p) => p.id === id)?.name ??
+                        "a revoked device",
+                    )
+                    .join(", ")}`}{" "}
+                <button
+                  type="button"
+                  onClick={() =>
+                    void act(async () => {
+                      await request(`/transfer/jobs/${j.id}`, {
+                        method: "DELETE",
+                      });
+                    })
+                  }
+                >
+                  Remove
+                </button>
+              </li>
+            ))}
+          </ul>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void act(async () => {
+                await request("/transfer/jobs", {
+                  method: "POST",
+                  body: JSON.stringify({
+                    name: job.name,
+                    command: job.command,
+                    args: job.args.split("\n").filter((a) => a !== ""),
+                    timeoutSeconds: job.timeoutSeconds,
+                    pairings: job.pairings,
+                    hours:
+                      job.from !== "" && job.to !== ""
+                        ? { from: Number(job.from), to: Number(job.to) }
+                        : null,
+                  }),
+                });
+                setJob(EMPTY_JOB);
+              });
+            }}
+          >
+            <label>
+              Name{" "}
+              <input
+                required
+                pattern="[a-z0-9][a-z0-9\-]{0,62}"
+                placeholder="coverage-check"
+                value={job.name}
+                onChange={(e) => setJob({ ...job, name: e.target.value })}
+              />
+            </label>
+            <label>
+              Program{" "}
+              <input
+                required
+                placeholder="node"
+                value={job.command}
+                onChange={(e) => setJob({ ...job, command: e.target.value })}
+              />
+            </label>
+            <label>
+              Arguments, one per line{" "}
+              <textarea
+                placeholder={"scripts/coverage.js\n{batch}"}
+                value={job.args}
+                onChange={(e) => setJob({ ...job, args: e.target.value })}
+              />
+            </label>
+            <label>
+              Stop after seconds{" "}
+              <input
+                type="number"
+                min={1}
+                max={86400}
+                value={job.timeoutSeconds}
+                onChange={(e) =>
+                  setJob({ ...job, timeoutSeconds: Number(e.target.value) })
+                }
+              />
+            </label>
+            <label>
+              Start only from hour{" "}
+              <input
+                type="number"
+                min={0}
+                max={23}
+                placeholder="any"
+                value={job.from}
+                onChange={(e) => setJob({ ...job, from: e.target.value })}
+              />{" "}
+              to hour{" "}
+              <input
+                type="number"
+                min={0}
+                max={24}
+                placeholder="any"
+                value={job.to}
+                onChange={(e) => setJob({ ...job, to: e.target.value })}
+              />
+            </label>
+            {s.pairings.length > 0 && (
+              <fieldset>
+                <legend>
+                  Allowed senders (none ticked: every paired device)
+                </legend>
+                {s.pairings.map((p) => (
+                  <label key={p.id}>
+                    <input
+                      type="checkbox"
+                      checked={job.pairings.includes(p.id)}
+                      onChange={(e) =>
+                        setJob({
+                          ...job,
+                          pairings: e.target.checked
+                            ? [...job.pairings, p.id]
+                            : job.pairings.filter((x) => x !== p.id),
+                        })
+                      }
+                    />{" "}
+                    {p.name}
+                  </label>
+                ))}
+              </fieldset>
+            )}
+            <button type="submit">Approve job</button>
+          </form>
           <small>
             Receiving needs <code>cuesheet-receiver</code> running and exposed
             privately, for example{" "}
